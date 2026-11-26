@@ -169,6 +169,10 @@ class _Problem:
         self._held = _held(element, space, pressure_reference, fixed,
                            self._num_entries)
 
+        # The fixed entries come first, before a pinned pressure
+        self._num_fixed = (self._held[0].size
+                           - (pressure_reference is not None))
+
     @property
     def source(self) -> npt.NDArray[np.float64]:
         """Source at each point of the quadrature, of shape `(num_points,)`
@@ -195,6 +199,24 @@ class _Problem:
 
         # In place, where the form reads it
         self._source[...] = source.reshape(len(self._source), -1)
+
+    @property
+    def fixed_values(self) -> npt.NDArray[np.float64]:
+        """Values at which the fixed entries are held, in the order they
+        were given, of shape `(num_fixed,)`. Set, they change the values
+        the next solves hold, such as the inflow of a channel over time,
+        the entries staying the same."""
+        return self._held[1][:self._num_fixed].copy()
+
+    @fixed_values.setter
+    def fixed_values(self, values: npt.ArrayLike) -> None:
+        values = np.asarray(values, dtype=np.float64)
+
+        if values.shape != (self._num_fixed,):
+            raise ValueError('the fixed values must be one per fixed entry')
+
+        # In place, where the solves read them
+        self._held[1][:self._num_fixed] = values
 
     def _solution(
         self,
@@ -312,7 +334,8 @@ class LinearProblem(_Problem):
                 `(num_fixed,)`. An entry is a degree of freedom times the
                 block size plus its component on a function space, and a
                 degree of freedom of a field from the offset of the field
-                on a mixed space. Without them, no entry is held.
+                on a mixed space, their values changing between solves
+                through `fixed_values`. Without them, no entry is held.
             petsc_options: Options of the PETSc linear solver, such as
                 `{'ksp_type': 'gmres', 'pc_type': 'ilu'}`. Without them, the
                 solver factorizes the system, with MUMPS when PETSc has it.
@@ -784,7 +807,9 @@ def _held(
                              'and values') from None
 
         entries = np.asarray(entries, dtype=PETSc.IntType).ravel()
-        values = np.asarray(values, dtype=np.float64).ravel()
+
+        # A copy of the values, which fixed_values changes in place
+        values = np.array(values, dtype=np.float64).ravel()
 
         if values.shape != entries.shape:
             raise ValueError('the fixed entries must have one value each')
