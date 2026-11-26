@@ -200,6 +200,12 @@ TEST_CASE("The tangents of the Navier-Stokes elements are the derivatives "
                       weights);
         check_tangent(Stabilized(viscosity, stabilization), values,
                       positions, weights);
+
+        // With the reaction of a step of backward Euler
+        check_tangent(Element(viscosity, stabilization, 7.), values,
+                      positions, weights);
+        check_tangent(Stabilized(viscosity, stabilization, 7.), values,
+                      positions, weights);
     });
 }
 
@@ -226,6 +232,16 @@ TEST_CASE("The Navier-Stokes elements at rest without a force are the "
             .local_tangent(values, weights, none, rest, expected);
 
         REQUIRE((tangent - expected).cwiseAbs().maxCoeff() < 1e-12);
+
+        // With a reaction σ, the element at rest adds σ times the mass
+        Eigen::MatrixXd mass;
+        Element(viscosity, stabilization, 7.)
+            .local_tangent(values, weights, none, rest, tangent);
+        Stokes(viscosity).local_tangent(values, weights, none, rest, expected);
+        Stokes(viscosity).local_mass(values, weights, mass);
+
+        REQUIRE((tangent - expected - 7. * mass).cwiseAbs().maxCoeff()
+                < 1e-12);
     });
 }
 
@@ -301,10 +317,15 @@ TEST_CASE("The stabilization of the Navier-Stokes elements vanishes where "
 }
 
 TEST_CASE("The Navier-Stokes elements need a positive viscosity and "
-          "stabilization", "[navier_stokes_element]")
+          "stabilization, and a non-negative reaction",
+          "[navier_stokes_element]")
 {
     REQUIRE_THROWS_AS(Element(0., stabilization), std::invalid_argument);
     REQUIRE_THROWS_AS(Element(viscosity, 0.), std::invalid_argument);
     REQUIRE_THROWS_AS(Stabilized(0., stabilization), std::invalid_argument);
     REQUIRE_THROWS_AS(Stabilized(viscosity, 0.), std::invalid_argument);
+    REQUIRE_THROWS_AS(Element(viscosity, stabilization, -1.),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS(Stabilized(viscosity, stabilization, -1.),
+                      std::invalid_argument);
 }
