@@ -17,14 +17,15 @@ namespace iguana
 {
 
 /**
- * @brief Element of the steady Navier-Stokes problem of an incompressible
- *        viscous fluid of unit density, stabilized so that the velocity and
- *        the pressure take functions of one basis
+ * @brief Element of the Navier-Stokes problem of an incompressible viscous
+ *        fluid of unit density, steady or a step of backward Euler of the
+ *        transient one, stabilized so that the velocity and the pressure
+ *        take functions of one basis
  *
- *     ( 2μ ε(u), ε(v) ) + ( (u · ∇)u, v ) − ( p, div v ) − ( q, div u )
- *         + ( τ_M (u · ∇)v − τ_M ∇q, r_M ) + ( τ_C div u, div v )
- *         = ( f, v )
- *     r_M = (u · ∇)u − div(2μ ε(u)) + ∇p − f
+ *     ( σ u + (u · ∇)u, v ) + ( 2μ ε(u), ε(v) ) − ( p, div v )
+ *         − ( q, div u ) + ( τ_M (u · ∇)v − τ_M ∇q, r_M )
+ *         + ( τ_C div u, div v ) = ( f, v )
+ *     r_M = σ u + (u · ∇)u − div(2μ ε(u)) + ∇p − f
  *
  * @details It adds to the forms of NavierStokesElement those that
  *          StokesStabilizedElement adds to the Galerkin ones: the gradients
@@ -50,22 +51,27 @@ public:
     /**
      * @brief Constructs the element of a fluid
      *
-     *     τ_M = 1 / (c μ / h² + 2 |u| / h)
-     *     τ_C = h² / (c τ_M) = μ + 2 |u| h / c
+     *     τ_M = 1 / (c μ / h² + 2 |u| / h + σ)
+     *     τ_C = μ + 2 |u| h / c
      *
      * @details The stabilization parameters of the momentum and continuity
      *          equations, with h the size of the element and |u| the speed
      *          of the fluid at each point, those of StokesStabilizedElement
-     *          at rest
+     *          at rest without a reaction. τ_C is h² / (c τ_M) of the steady
+     *          problem, whatever the reaction, as the continuity equation
+     *          has no time derivative
      *
      * @param viscosity Dynamic viscosity μ of the fluid
      * @param stabilization Constant c of the stabilization parameters, the
      *        larger the less they stabilize
+     * @param reaction Coefficient σ of the reaction, the inverse of the
+     *        step of backward Euler, none for the steady problem
      *
      * @throws std::invalid_argument If the viscosity or the stabilization is
-     *         not positive
+     *         not positive, or if the reaction is negative
      */
-    NavierStokesStabilizedElement(Scalar viscosity, Scalar stabilization);
+    NavierStokesStabilizedElement(Scalar viscosity, Scalar stabilization,
+                                  Scalar reaction = 0);
 
     void local_tangent(const ElementValues<Basis, n>& values,
                        const Eigen::VectorX<Scalar>& weights,
