@@ -2413,24 +2413,30 @@ TEST_CASE("A volume ghost penalty is the face one on equal cells of "
     // The difference of the polynomials of two cells of side h across a
     // face, [[d^p u]] (x - x_F)^p / p!, integrated over both cells and
     // scaled by h^-2, gives the jump over the face scaled by
-    // 2 h^(2p - 1) / ((p!)^2 (2p + 1))
+    // 2 h^(2p - 1) / ((p!)^2 (2p + 1)), the factor of the normalized face
+    // penalty of twice the penalty
     const iguana::PoissonElement<Basis, 2>::U trace;
     const double penalty = .3;
     const iguana::VolumeGhostPenalty<Basis, 2> volume(trace, penalty);
     const iguana::SkeletonGhostPenalty<Basis, 2> face(
         trace, 2. * penalty / (36. * 7.));
+    const iguana::SkeletonGhostPenalty<Basis, 2> normalized(
+        trace, 2. * penalty, 0, true);
     const Coefficients zero(Eigen::VectorXd::Zero(space.num_dofs()));
 
     iguana::Assembler<Basis, 2> by_volume(space, patch, true);
     by_volume.assemble_tangent(volume, faces, cells, zero);
-    iguana::Assembler<Basis, 2> by_face(space, patch, true);
-    by_face.assemble_tangent(face, faces, zero);
-
-    const Eigen::MatrixXd expected = Eigen::MatrixXd(stiffness_of(by_face));
     const Eigen::MatrixXd computed = Eigen::MatrixXd(stiffness_of(by_volume));
 
-    REQUIRE((computed - expected).cwiseAbs().maxCoeff()
-            < 1e-12 * expected.cwiseAbs().maxCoeff());
+    for (const auto& ghost : {std::cref(face), std::cref(normalized)}) {
+        iguana::Assembler<Basis, 2> by_face(space, patch, true);
+        by_face.assemble_tangent(ghost.get(), faces, zero);
+        const Eigen::MatrixXd expected =
+            Eigen::MatrixXd(stiffness_of(by_face));
+
+        REQUIRE((computed - expected).cwiseAbs().maxCoeff()
+                < 1e-12 * expected.cwiseAbs().maxCoeff());
+    }
 }
 
 TEST_CASE("A volume ghost penalty extends a field of any continuity",
@@ -2989,8 +2995,8 @@ TEST_CASE("A linear field solves the weighted problem with Nitsche "
             < 1e-12 * load_of(assembler).cwiseAbs().maxCoeff());
 }
 
-TEST_CASE("A ghost penalty takes extra powers of the size of the cells and "
-          "either sign", "[assembler]")
+TEST_CASE("A ghost penalty takes extra powers of the size of the cells, "
+          "either sign and a normalization by the degree", "[assembler]")
 {
     // Cells of one size h, of sides .4 and .6 in physical space
     const Basis basis = five_by_five();
@@ -3007,21 +3013,26 @@ TEST_CASE("A ghost penalty takes extra powers of the size of the cells and "
     const iguana::PoissonElement<Basis, 2>::U trace;
     const Coefficients zero(Eigen::VectorXd::Zero(space.num_dofs()));
 
-    const auto stiffness = [&](double penalty, int scaling) {
-        const iguana::SkeletonGhostPenalty<Basis, 2> ghost(trace, penalty,
-                                                           scaling);
+    const auto stiffness = [&](double penalty, int scaling,
+                               bool normalized) {
+        const iguana::SkeletonGhostPenalty<Basis, 2> ghost(
+            trace, penalty, scaling, normalized);
         iguana::Assembler<Basis, 2> assembler(space, patch, true);
         assembler.assemble_tangent(ghost, quadrature, zero);
 
         return Eigen::MatrixXd(stiffness_of(assembler));
     };
 
-    const Eigen::MatrixXd base = stiffness(.3, 0);
+    const Eigen::MatrixXd base = stiffness(.3, 0, false);
     const double h_squared = .2 * width * .2 * height;
 
-    REQUIRE((stiffness(.3, 2) - h_squared * base).norm()
+    REQUIRE((stiffness(.3, 2, false) - h_squared * base).norm()
             < 1e-12 * base.norm());
-    REQUIRE((stiffness(-.3, 0) + base).norm() == 0.);
+    REQUIRE((stiffness(-.3, 0, false) + base).norm() == 0.);
+
+    // Quadratic across every face, (2!)^2 (2 · 2 + 1) = 20
+    REQUIRE((stiffness(.3, 0, true) - base / 20.).norm()
+            < 1e-12 * base.norm());
 }
 
 TEST_CASE("The generalized shifted boundary method holds a divergence-free "
