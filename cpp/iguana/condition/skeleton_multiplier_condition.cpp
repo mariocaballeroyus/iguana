@@ -302,6 +302,30 @@ SkeletonMultiplierCondition<Basis, n>::multiplier_values(int first,
 }
 
 template<typename Basis, std::size_t n>
+Eigen::MatrixX<typename Basis::Scalar>
+SkeletonMultiplierCondition<Basis, n>::mean_free_values(int first,
+                                                        int count) const
+{
+    Eigen::MatrixX<Scalar> values = multiplier_values(first, count);
+
+    if (loops_.empty())
+        return values;
+
+    std::vector<int> multipliers;
+    active_on(first, count, multipliers);
+    const Eigen::VectorX<Scalar> ones = Eigen::VectorX<Scalar>::Ones(count);
+
+    for (std::size_t row = 0; row < multipliers.size(); ++row) {
+        const int k = multipliers[row];
+        const int loop = multiplier_loops_[static_cast<std::size_t>(k)];
+        values.row(static_cast<Eigen::Index>(row)) -=
+            shares_(k) * on_loop(ones, first, loop).transpose();
+    }
+
+    return values;
+}
+
+template<typename Basis, std::size_t n>
 int SkeletonMultiplierCondition<Basis, n>::loop_of(int point) const
 {
     return face_loops_[static_cast<std::size_t>(projection_.faces(point))];
@@ -477,22 +501,10 @@ void SkeletonMultiplierCondition<Basis, n>::local_constraint(
     std::vector<int> multipliers;
     active_on(first, count, multipliers);
 
-    // μ_k ∘ s − c_k, the share of the constant taken out on the points of
-    // the loop of k
-    Eigen::MatrixX<Scalar> tested = multiplier_values(first, count);
-
-    if (!loops_.empty()) {
-        const Eigen::VectorX<Scalar> ones = Eigen::VectorX<Scalar>::Ones(count);
-
-        for (std::size_t row = 0; row < multipliers.size(); ++row) {
-            const int k = multipliers[row];
-            const int loop = multiplier_loops_[static_cast<std::size_t>(k)];
-            tested.row(static_cast<Eigen::Index>(row)) -=
-                shares_(k) * on_loop(ones, first, loop).transpose();
-        }
-    }
-
-    tested = jump * tested * weights.asDiagonal();
+    // μ_k ∘ s − c_k, the test functions of the rows
+    const Eigen::MatrixX<Scalar> mean_free = mean_free_values(first, count);
+    const Eigen::MatrixX<Scalar> tested =
+        jump * mean_free * weights.asDiagonal();
 
     // B_kj = j ( μ_k ∘ s − c_k, {{S N_j}}_γ · n )_F
     //      ≈ Σ_q w_q j (μ_k(s_q) − c_k) ({{S N_j}}_γ · n)(x_q)

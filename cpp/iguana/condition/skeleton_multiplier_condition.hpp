@@ -332,6 +332,14 @@ private:
      */
     Eigen::MatrixX<Scalar> multiplier_values(int first, int count) const;
 
+    /**
+     * @brief Test functions of the rows of the multipliers read at the
+     *        points of a face, μ_k ∘ s − c_k, the share of the constant taken
+     *        out on the points of the loop of k, in the layout of
+     *        multiplier_values()
+     */
+    Eigen::MatrixX<Scalar> mean_free_values(int first, int count) const;
+
     /// @brief Loop of the closest point of a point of the quadrature
     int loop_of(int point) const;
 
