@@ -17,8 +17,10 @@ namespace iguana
 
 template<typename Basis, std::size_t n>
 SkeletonGhostPenalty<Basis, n>::SkeletonGhostPenalty(
-    const Trace<Basis, n>& trace, Scalar penalty, int scaling)
-    : trace_(trace), penalty_(penalty), scaling_(scaling)
+    const Trace<Basis, n>& trace, Scalar penalty, int scaling,
+    bool normalized)
+    : trace_(trace), penalty_(penalty), scaling_(scaling),
+      normalized_(normalized)
 {
     if (penalty == 0)
         throw std::invalid_argument("SkeletonGhostPenalty: "
@@ -45,11 +47,23 @@ void SkeletonGhostPenalty<Basis, n>::local_tangent(
                                  before_trace.cols());
     jumps << -before_trace, after_trace;
 
+    // β, or β / ((p!)² (2p + 1)) normalized
+    Scalar penalty = penalty_;
+
+    if (normalized_) {
+        Scalar factorial = 1;
+
+        for (int k = 2; k <= order; ++k)
+            factorial *= static_cast<Scalar>(k);
+
+        penalty /= factorial * factorial * static_cast<Scalar>(2 * order + 1);
+    }
+
     // Penalty times h^(2p−1+s), with h the mean size of the two cells
     const Scalar exponent = static_cast<Scalar>(2 * order - 1 + scaling_);
     const Eigen::ArrayX<Scalar> sizes = (before.sizes() + after.sizes()) / 2;
     const Eigen::VectorX<Scalar> penalized =
-        (penalty_ * weights.array() * sizes.pow(exponent)).matrix();
+        (penalty * weights.array() * sizes.pow(exponent)).matrix();
 
     // K_ij = β ( [[∂ₙᵖ T(N_i)]], h^(2p−1+s) [[∂ₙᵖ T(N_j)]] )_Γ
     //      ≈ Σ_q w_q β h_q^(2p−1+s) J_iq J_jq
