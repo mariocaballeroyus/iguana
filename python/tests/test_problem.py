@@ -911,6 +911,35 @@ def test_invalid_navier_stokes():
                                  source=lambda x: np.zeros((len(x), 2)))
 
 
+def test_invalid_nonlinear_time_steps():
+    """Only a Navier-Stokes element steps in time in a nonlinear problem,
+    by a positive step, and a steady problem has no previous solution."""
+    patch = rectangle()
+    quadrature = gauss_quadrature(patch)
+    element = NavierStokesElement(1.5)
+    space = FunctionSpace(patch, block_size=3)
+
+    def body_force(points):
+        return np.zeros((len(points), 2))
+
+    with pytest.raises(TypeError, match='Navier-Stokes'):
+        NonlinearProblem(PoissonElement(), FunctionSpace(patch), quadrature,
+                         lambda x: np.zeros(len(x)), step=.1,
+                         petsc_options_prefix='invalid_step_')
+
+    with pytest.raises(ValueError, match='positive'):
+        NonlinearProblem(element, space, quadrature, body_force, step=0.,
+                         petsc_options_prefix='invalid_step_')
+
+    steady = NonlinearProblem(element, space, quadrature, body_force,
+                              petsc_options_prefix='invalid_step_')
+
+    assert steady.previous is None
+
+    with pytest.raises(ValueError, match='steady'):
+        steady.previous = np.zeros((space.num_dofs, 3))
+
+
 def test_invalid_elasticity():
     with pytest.raises(ValueError):
         ElasticityElement(0., .3)
@@ -1022,6 +1051,76 @@ def test_backward_euler_steps_a_field_linear_in_time():
         problem.previous = u
 
         assert np.allclose(u, time * field, rtol=0., atol=1e-12)
+
+
+@pytest.mark.parametrize('stabilized', [False, True],
+                         ids=['divergence_conforming', 'stabilized'])
+def test_backward_euler_steps_a_navier_stokes_flow_linear_in_time(
+        stabilized):
+    """Backward Euler is exact for a field linear in time, and the spaces
+    hold the flow u = t (x, −y) with p = −t² (x² + y²) / 2, whose
+    convection the pressure gradient balances, so that the force is
+    du/dt = (x, −y). Steps from rest, the velocity imposed on the sides by
+    Nitsche's method, reproduce it at every step, the element taking the
+    step as its reaction and the previous velocity riding in the
+    source."""
+    patch = rectangle()
+    element = NavierStokesElement(1.5, pressure_stabilization=stabilized)
+    space = (FunctionSpace(patch, block_size=3) if stabilized
+             else MixedFunctionSpace.divergence_conforming(patch))
+    condition = NitscheCondition(element.u, edges(patch),
+                                 lambda x: np.zeros((len(x), 2)),
+                                 40. * element.viscosity)
+    problem = NonlinearProblem(
+        element, space, gauss_quadrature(patch), lambda x: x * [1., -1.],
+        conditions=[condition], step=.1, pressure_reference=(1., 1.6),
+        petsc_options_prefix=f'navier_stokes_in_time_{int(stabilized)}_')
+
+    # Newton's steps to round-off, with the default factorization
+    problem.solver.setTolerances(rtol=1e-14, atol=1e-13, stol=0.)
+    points = np.array([[.1, .2], [.7, 1.4], [1.3, 2.9], [1.9, .1]])
+    squares = (points ** 2).sum(axis=1)
+
+    for time in np.arange(1, 4) / 10.:
+        condition.values = lambda x, time=time: time * x * [1., -1.]
+        solution = problem.solve()
+        problem.previous = solution
+        p = trace_at_points(element.p, space, solution, points)
+
+        assert np.allclose(trace_at_points(element.u, space, solution, points),
+                           time * points * [1., -1.], rtol=0., atol=1e-12)
+        assert np.allclose(p - p[0], -time ** 2 * (squares - squares[0]) / 2.,
+                           rtol=0., atol=1e-11)
+
+    # The body force stays the source, the previous velocity apart
+    assert np.allclose(problem.source,
+                       problem._quadrature.positions * [1., -1.])
+
+
+def test_held_values_change_between_solves():
+    """The values of the fixed entries change between solves, the entries
+    staying held: the Laplace problem with u = x + y held on the boundary
+    finds it, then 2 (x + y) once the values double, those given at the
+    start left as they were."""
+    patch = rectangle()
+    space = FunctionSpace(patch)
+    dofs = space.boundary_dofs
+    field = space.control_points.sum(axis=1)
+    values = field[dofs]
+    problem = LinearProblem(PoissonElement(), space, gauss_quadrature(patch),
+                            lambda x: np.zeros(len(x)), fixed=(dofs, values),
+                            petsc_options_prefix='held_values_')
+
+    assert np.allclose(problem.solve(), field, rtol=0., atol=1e-12)
+    assert np.array_equal(problem.fixed_values, field[dofs])
+
+    problem.fixed_values = 2. * field[dofs]
+
+    assert np.allclose(problem.solve(), 2. * field, rtol=0., atol=1e-12)
+    assert np.array_equal(values, field[dofs])
+
+    with pytest.raises(ValueError):
+        problem.fixed_values = field
 
 
 def test_backward_euler_is_first_order_in_time():
