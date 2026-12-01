@@ -579,7 +579,8 @@ def test_invalid_skeleton_multiplier_conditions():
         SkeletonMultiplierCondition(fluid.u, patch, cell_types, sides,
                                     lambda x: x[:, 0], 1.)
 
-    # The skew-symmetric method needs no penalty, but not a negative one
+    # The skew-symmetric method needs no penalty, but not a negative one,
+    # and the stabilization cannot be negative either
     with pytest.raises(ValueError):
         SkeletonMultiplierCondition(fluid.u, patch, cell_types, sides, zero,
                                     0.)
@@ -587,6 +588,10 @@ def test_invalid_skeleton_multiplier_conditions():
     with pytest.raises(ValueError):
         SkeletonMultiplierCondition(fluid.u, patch, cell_types, sides, zero,
                                     -1., symmetric=False)
+
+    with pytest.raises(ValueError, match='stabilization'):
+        SkeletonMultiplierCondition(fluid.u, patch, cell_types, sides, zero,
+                                    1., stabilization=-1.)
 
     with pytest.raises(ValueError):
         SkeletonMultiplierCondition(fluid.u, patch, cell_types, sides, zero,
