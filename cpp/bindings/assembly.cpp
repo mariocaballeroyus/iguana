@@ -139,14 +139,14 @@ void assembly(py::module_& module)
     // one, their base
     py::class_<NavierStokesElement2d, StokesElement2d>(
         module, "NavierStokesElement2d")
-        .def(py::init<double, double>(), py::arg("viscosity"),
-             py::arg("stabilization"));
+        .def(py::init<double, double, double>(), py::arg("viscosity"),
+             py::arg("stabilization"), py::arg("reaction") = 0.);
 
     py::class_<NavierStokesStabilizedElement2d,
                NavierStokesElement2d>(
         module, "NavierStokesStabilizedElement2d")
-        .def(py::init<double, double>(), py::arg("viscosity"),
-             py::arg("stabilization"));
+        .def(py::init<double, double, double>(), py::arg("viscosity"),
+             py::arg("stabilization"), py::arg("reaction") = 0.);
 
     py::class_<StokesElement2d::U, Trace2d>(stokes_element_2d, "U")
         .def(py::init<std::size_t, bool>(), py::arg("component"),
@@ -475,14 +475,14 @@ void assembly(py::module_& module)
     // one, their base
     py::class_<THBNavierStokesElement2d, THBStokesElement2d>(
         module, "THBNavierStokesElement2d")
-        .def(py::init<double, double>(), py::arg("viscosity"),
-             py::arg("stabilization"));
+        .def(py::init<double, double, double>(), py::arg("viscosity"),
+             py::arg("stabilization"), py::arg("reaction") = 0.);
 
     py::class_<THBNavierStokesStabilizedElement2d,
                THBNavierStokesElement2d>(
         module, "THBNavierStokesStabilizedElement2d")
-        .def(py::init<double, double>(), py::arg("viscosity"),
-             py::arg("stabilization"));
+        .def(py::init<double, double, double>(), py::arg("viscosity"),
+             py::arg("stabilization"), py::arg("reaction") = 0.);
 
     py::class_<THBStokesElement2d::U, THBTrace2d>(thb_stokes_element_2d, "U")
         .def(py::init<std::size_t, bool>(), py::arg("component"),

@@ -18,24 +18,28 @@ namespace iguana
 {
 
 /**
- * @brief Element of the steady Navier-Stokes problem of an incompressible
- *        viscous fluid of unit density, its convection stabilized by a
- *        streamline-upwind term
+ * @brief Element of the Navier-Stokes problem of an incompressible viscous
+ *        fluid of unit density, steady or a step of backward Euler of the
+ *        transient one, its convection stabilized by a streamline-upwind
+ *        term
  *
- *     ( 2μ ε(u), ε(v) ) + ( (u · ∇)u, v ) − ( p, div v ) − ( q, div u )
- *         + ( τ_M (u · ∇)v, r_M ) = ( f, v )
- *     r_M = (u · ∇)u − div(2μ ε(u)) + ∇p − f
+ *     ( σ u + (u · ∇)u, v ) + ( 2μ ε(u), ε(v) ) − ( p, div v )
+ *         − ( q, div u ) + ( τ_M (u · ∇)v, r_M ) = ( f, v )
+ *     r_M = σ u + (u · ∇)u − div(2μ ε(u)) + ∇p − f
  *
- * @details It adds to the Galerkin forms of StokesElement the convection of
- *          the velocity by itself, and a streamline-upwind term in which the
- *          test functions convected by the velocity test the residual r_M
- *          of the momentum equation. The spaces of the velocity and the
- *          pressure must be inf-sup stable, as those of a
+ * @details It adds to the Galerkin forms of StokesElement the reaction σ u,
+ *          the convection of the velocity by itself, and a streamline-upwind
+ *          term in which the test functions convected by the velocity test
+ *          the residual r_M of the momentum equation. The spaces of the
+ *          velocity and the pressure must be inf-sup stable, as those of a
  *          divergence-conforming space, while NavierStokesStabilizedElement
  *          lets them take functions of one basis. The residual is not affine
  *          in the coefficients, and the tangent is its exact derivative,
  *          that of τ_M with the velocity included, for Newton's method. Its
- *          unknowns, source, traces and fluxes are those of StokesElement
+ *          unknowns, source, traces and fluxes are those of StokesElement.
+ *          The steady problem has no reaction, and a step of backward Euler
+ *          from the velocity u_p takes σ = 1 / step, the source then
+ *          carrying f + σ u_p, so that r_M holds the time derivative
  *
  * @tparam Basis Basis of the patch, TensorBSpline, TensorNURBS or
  *         THBSpline
@@ -52,24 +56,32 @@ public:
     /**
      * @brief Constructs the element of a fluid
      *
-     *     τ_M = 1 / (c μ / h² + 2 |u| / h)
+     *     τ_M = 1 / (c μ / h² + 2 |u| / h + σ)
      *
      * @details The stabilization parameter of the momentum equation, with h
      *          the size of the element and |u| the speed of the fluid at
-     *          each point, that of StokesStabilizedElement at rest
+     *          each point, that of StokesStabilizedElement at rest without a
+     *          reaction
      *
      * @param viscosity Dynamic viscosity μ of the fluid
      * @param stabilization Constant c of τ_M, the larger the less it
      *        stabilizes
+     * @param reaction Coefficient σ of the reaction, the inverse of the
+     *        step of backward Euler, none for the steady problem
      *
      * @throws std::invalid_argument If the viscosity or the stabilization is
-     *         not positive
+     *         not positive, or if the reaction is negative
      */
-    NavierStokesElement(Scalar viscosity, Scalar stabilization);
+    NavierStokesElement(Scalar viscosity, Scalar stabilization,
+                        Scalar reaction = 0);
 
     /// @brief Constant c of the stabilization parameter τ_M
     constexpr Scalar stabilization() const noexcept
     { return stabilization_; }
+
+    /// @brief Coefficient σ of the reaction
+    constexpr Scalar reaction() const noexcept
+    { return reaction_; }
 
     ValueFlags flags() const noexcept override
     { return {.physical_gradients = true, .physical_hessians = true}; }
@@ -135,7 +147,7 @@ protected:
      *        equation by the coefficients of a component of the velocity, at
      *        each point
      *
-     *     ∂r_a / ∂c_j = N_j ∂_b u_a + δ_ab u · ∇N_j
+     *     ∂r_a / ∂c_j = N_j ∂_b u_a + δ_ab (σ N_j + u · ∇N_j)
      *                   − μ (∂_a ∂_b N_j + δ_ab ΔN_j)
      *
      * @details With c_j the coefficient of N_j e_b
@@ -157,6 +169,9 @@ private:
 
     /// @brief Constant c of the stabilization parameter τ_M
     Scalar stabilization_;
+
+    /// @brief Coefficient σ of the reaction
+    Scalar reaction_;
 };
 
 } // namespace iguana

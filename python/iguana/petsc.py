@@ -31,6 +31,7 @@ from iguana.condition import (LagrangeMultiplierCondition, NeumannCondition,
                               SkeletonNitscheCondition)
 from iguana.element import (ElasticityElement, NavierStokesElement,
                             PoissonElement, StokesElement)
+from iguana.evaluation import trace_at_points
 from iguana.fspace import FunctionSpace, MixedFunctionSpace
 from iguana.patch import PlanarPatch
 from iguana.quadrature import QuadratureDomain
@@ -63,9 +64,11 @@ class _Problem:
                                  | MixedGhostPenalty],
         pressure_reference: npt.ArrayLike | None,
         fixed: tuple[npt.ArrayLike, npt.ArrayLike] | None,
+        reaction: float = 0.,
     ) -> None:
         """Initialize the form and the assembler of the problem, checking
-        its terms as the problems document."""
+        its terms as the problems document, the element compiled with the
+        reaction of a step of backward Euler if it has one."""
         # Before the new system takes its memory
         _free_discarded()
 
@@ -124,7 +127,8 @@ class _Problem:
         # The form reads the data where it lies, so a source or values set
         # later reach it without building it again
         self._form = patch._cpp_class('Form2d')()
-        self._element = element._cpp_element(patch)
+        self._element = (element._cpp_element(patch, reaction) if reaction
+                         else element._cpp_element(patch))
         self._form.add_domain_integral(self._element, quadrature._cpp_object,
                                        self._source, self._cell_weights)
 
@@ -169,6 +173,10 @@ class _Problem:
         self._held = _held(element, space, pressure_reference, fixed,
                            self._num_entries)
 
+        # The fixed entries come first, before a pinned pressure
+        self._num_fixed = (self._held[0].size
+                           - (pressure_reference is not None))
+
     @property
     def source(self) -> npt.NDArray[np.float64]:
         """Source at each point of the quadrature, of shape `(num_points,)`
@@ -195,6 +203,24 @@ class _Problem:
 
         # In place, where the form reads it
         self._source[...] = source.reshape(len(self._source), -1)
+
+    @property
+    def fixed_values(self) -> npt.NDArray[np.float64]:
+        """Values at which the fixed entries are held, in the order they
+        were given, of shape `(num_fixed,)`. Set, they change the values
+        the next solves hold, such as the inflow of a channel over time,
+        the entries staying the same."""
+        return self._held[1][:self._num_fixed].copy()
+
+    @fixed_values.setter
+    def fixed_values(self, values: npt.ArrayLike) -> None:
+        values = np.asarray(values, dtype=np.float64)
+
+        if values.shape != (self._num_fixed,):
+            raise ValueError('the fixed values must be one per fixed entry')
+
+        # In place, where the solves read them
+        self._held[1][:self._num_fixed] = values
 
     def _solution(
         self,
@@ -312,7 +338,8 @@ class LinearProblem(_Problem):
                 `(num_fixed,)`. An entry is a degree of freedom times the
                 block size plus its component on a function space, and a
                 degree of freedom of a field from the offset of the field
-                on a mixed space. Without them, no entry is held.
+                on a mixed space, their values changing between solves
+                through `fixed_values`. Without them, no entry is held.
             petsc_options: Options of the PETSc linear solver, such as
                 `{'ksp_type': 'gmres', 'pc_type': 'ilu'}`. Without them, the
                 solver factorizes the system, with MUMPS when PETSc has it.
@@ -518,6 +545,7 @@ class NonlinearProblem(_Problem):
                              | SkeletonMultiplierCondition] = (),
         stabilizations: Sequence[GhostPenalty | VolumeGhostPenalty
                                  | MixedGhostPenalty] = (),
+        step: float | None = None,
         pressure_reference: npt.ArrayLike | None = None,
         fixed: tuple[npt.ArrayLike, npt.ArrayLike] | None = None,
         petsc_options: dict[str, object] | None = None,
@@ -536,6 +564,13 @@ class NonlinearProblem(_Problem):
         condition is that of small displacements. Multipliers impose them on
         the reference configuration, where they are the traction of the
         first Piola-Kirchhoff stress with its sign changed.
+
+        Given a time step, each solve takes one step of backward Euler of a
+        Navier-Stokes element from the previous solution u_p: the element
+        adds u / step to its momentum equation, its stabilization included,
+        and each solve adds u_p / step to the body force, so that the
+        residual holds (u − u_p) / step, as the mass of a linear problem
+        does. A step of 2 Δt / 3 from (4 uⁿ − uⁿ⁻¹) / 3 is a step of BDF2.
 
         Entries are held at values, and a pressure reference fixes the
         constant pressure, as for a linear problem: the held entries stay
@@ -566,6 +601,8 @@ class NonlinearProblem(_Problem):
             stabilizations: Ghost penalties on traces of the element across
                 the faces of the cells of the patch of the space, as for a
                 linear problem.
+            step: The time step of backward Euler, positive, for a
+                Navier-Stokes element. Without it, the problem is steady.
             pressure_reference: The point near which the pressure is zero,
                 of shape `(2,)`, for an element with a pressure. Without it,
                 nothing fixes the constant pressure.
@@ -580,13 +617,14 @@ class NonlinearProblem(_Problem):
 
         Raises:
             TypeError: If the element is not a Poisson, a Stokes, a
-                Navier-Stokes or an elasticity element, if the space is
-                neither a
-                function space nor a mixed space on a planar patch, if the
-                quadrature is not a domain quadrature, if a condition is
-                neither a penalty, a Nitsche, a Lagrange multiplier, a
-                Neumann, a skeleton Nitsche nor a skeleton multiplier
-                condition, or if a stabilization is not a ghost penalty.
+                Navier-Stokes or an elasticity element, if a time step is
+                given for another element than a Navier-Stokes one, if the
+                space is neither a function space nor a mixed space on a
+                planar patch, if the quadrature is not a domain quadrature,
+                if a condition is neither a penalty, a Nitsche, a Lagrange
+                multiplier, a Neumann, a skeleton Nitsche nor a skeleton
+                multiplier condition, or if a stabilization is not a ghost
+                penalty.
             ValueError: If the space does not give each unknown of the
                 element a component of one field or a field of its own, or
                 is a mixed space for an elasticity element, if a
@@ -597,12 +635,25 @@ class NonlinearProblem(_Problem):
                 trace of another element, if the source does not give each
                 point the values the element takes, if the cell weights are
                 not one per cell, if a condition across faces is given
-                without them, if a pressure reference is given for an
-                element without a pressure or is not a point of the plane,
-                or if the fixed entries are not a pair of indices inside the
-                system, each once, and one value each.
+                without them, if the time step is not positive, if a
+                pressure reference is given for an element without a
+                pressure or is not a point of the plane, or if the fixed
+                entries are not a pair of indices inside the system, each
+                once, and one value each.
         """
         conditions = list(conditions)
+
+        # Only the element of a fluid takes a step as its reaction; a solid
+        # would need a scheme of the second order
+        if step is not None:
+            if not isinstance(element, NavierStokesElement):
+                raise TypeError('only a Navier-Stokes element steps in time '
+                                'in a nonlinear problem so far')
+
+            if not step > 0.:
+                raise ValueError('the time step must be positive')
+
+        self._step = None if step is None else float(step)
 
         # A flux is linear in the coefficients, so the traction of a solid is
         # that of small displacements
@@ -616,7 +667,14 @@ class NonlinearProblem(_Problem):
         super().__init__(element, space, quadrature, source,
                          cell_weights=cell_weights, conditions=conditions,
                          stabilizations=stabilizations,
-                         pressure_reference=pressure_reference, fixed=fixed)
+                         pressure_reference=pressure_reference, fixed=fixed,
+                         reaction=0. if step is None else 1. / step)
+
+        # The velocity of the previous solution, zero at first, which each
+        # solve of a step evaluates at the points of the quadrature
+        self._velocity = element.u
+        self._previous = (None if step is None
+                          else np.zeros(self._num_entries))
 
         # The first solve starts from zero, and each later one from the
         # solution before, so that a parameter may be continued
@@ -641,6 +699,44 @@ class NonlinearProblem(_Problem):
     def solver(self) -> PETSc.SNES:
         """The PETSc nonlinear solver of the problem."""
         return self._solver
+
+    @property
+    def source(self) -> npt.NDArray[np.float64]:
+        """Source at each point of the quadrature, as for a linear problem.
+        With a time step, the body force alone, to which each solve adds
+        the term of the previous velocity."""
+        return self._force.reshape(-1, *self._source_shape).copy()
+
+    @source.setter
+    def source(
+        self,
+        source: (npt.ArrayLike
+                 | Callable[[npt.NDArray[np.float64]], npt.ArrayLike]),
+    ) -> None:
+        _Problem.source.fset(self, source)
+        self._force = self._source.copy()
+
+    @property
+    def previous(
+        self,
+    ) -> npt.NDArray[np.float64] | tuple[npt.NDArray[np.float64], ...] | None:
+        """Coefficients of each degree of freedom at the previous time, as
+        for a linear problem, zero at first, from which a step of a
+        Navier-Stokes element starts. A steady problem has none."""
+        if self._previous is None:
+            return None
+
+        return self._space._coefficients(self._previous.copy())
+
+    @previous.setter
+    def previous(
+        self,
+        previous: npt.ArrayLike | Sequence[npt.ArrayLike],
+    ) -> None:
+        if self._previous is None:
+            raise ValueError('a steady problem has no previous solution')
+
+        self._previous[...] = self._space._entries(previous)
 
     @property
     def guess(
@@ -686,6 +782,14 @@ class NonlinearProblem(_Problem):
         # Before factorizing, so as not to hold the factors of a problem this
         # one replaced at the same time
         _free_discarded()
+
+        # f + u_p / step at the points, in place, where the form reads it
+        if self._step is not None:
+            velocity = trace_at_points(
+                self._velocity, self._space,
+                self._space._coefficients(self._previous),
+                self._quadrature.positions)
+            self._source[...] = self._force + velocity / self._step
 
         # At their values from the start, so that the steps keep them there,
         # their rows and columns of the tangent leaving them out of the other
@@ -784,7 +888,9 @@ def _held(
                              'and values') from None
 
         entries = np.asarray(entries, dtype=PETSc.IntType).ravel()
-        values = np.asarray(values, dtype=np.float64).ravel()
+
+        # A copy of the values, which fixed_values changes in place
+        values = np.array(values, dtype=np.float64).ravel()
 
         if values.shape != entries.shape:
             raise ValueError('the fixed entries must have one value each')

@@ -19,12 +19,17 @@ namespace iguana
 
 template<typename Basis, std::size_t n>
 NavierStokesElement<Basis, n>::NavierStokesElement(Scalar viscosity,
-                                                   Scalar stabilization)
-    : Base(viscosity), stabilization_(stabilization)
+                                                   Scalar stabilization,
+                                                   Scalar reaction)
+    : Base(viscosity), stabilization_(stabilization), reaction_(reaction)
 {
     if (stabilization <= 0)
         throw std::invalid_argument("NavierStokesElement: "
                                     "the stabilization must be positive");
+
+    if (reaction < 0)
+        throw std::invalid_argument("NavierStokesElement: "
+                                    "the reaction must be non-negative");
 }
 
 template<typename Basis, std::size_t n>
@@ -70,16 +75,19 @@ void NavierStokesElement<Basis, n>::local_tangent(
             auto block = tangent.block(row, Base::first_row(values, b), rows,
                                        trial_functions.rows());
 
-            // K_ij = ( (u · ∇)(N_j e_b) + (N_j e_b · ∇)u, N_i e_a )_Ω
-            //      ≈ Σ_q w_q (δ_ab u · ∇N_j + N_j ∂_b u_a) N_i
+            // K_ij = ( σ N_j e_b + (u · ∇)(N_j e_b) + (N_j e_b · ∇)u,
+            //          N_i e_a )_Ω
+            //      ≈ Σ_q w_q (δ_ab (σ N_j + u · ∇N_j) + N_j ∂_b u_a) N_i
             block += test_functions
                      * (w * state.gradient[a][b]).matrix().asDiagonal()
                      * trial_functions.transpose();
 
             if (a == b) {
                 block += test_functions * w.matrix().asDiagonal()
-                         * convected(values.physical_gradients(trial_field),
-                                     state)
+                         * (reaction_ * trial_functions
+                            + convected(values.physical_gradients(
+                                            trial_field),
+                                        state))
                                .transpose();
             }
 
@@ -138,9 +146,10 @@ void NavierStokesElement<Basis, n>::local_residual(
         for (std::size_t k = 0; k < n; ++k)
             convection += state.velocity[k] * state.gradient[a][k];
 
-        // R_i = ( (u · ∇)u_a, N_i )_Ω
-        //     ≈ Σ_q w_q (u · ∇u_a) N_i
-        rows += functions * (w * convection).matrix();
+        // R_i = ( σ u_a + (u · ∇)u_a, N_i )_Ω
+        //     ≈ Σ_q w_q (σ u_a + u · ∇u_a) N_i
+        rows += functions
+                * (w * (reaction_ * state.velocity[a] + convection)).matrix();
 
         // R_i = ( τ_M (u · ∇)N_i, r_a )_Ω
         //     ≈ Σ_q w_q τ_M (u · ∇N_i) r_a
@@ -189,11 +198,13 @@ NavierStokesElement<Basis, n>::flow(
         coefficients.segment(Base::first_row(values, n),
                              values.values(pressure_field).rows());
 
-    // r_a = (u · ∇)u_a − μ (Δu_a + ∂_a div u) + ∂_a p − f_a
+    // r_a = σ u_a + (u · ∇)u_a − μ (Δu_a + ∂_a div u) + ∂_a p − f_a
     for (std::size_t a = 0; a < n; ++a) {
         const Eigen::Index component = static_cast<Eigen::Index>(a);
 
-        result.momentum[a] = (pressure_grads[a].transpose() * pressure).array()
+        result.momentum[a] = reaction_ * result.velocity[a]
+                             + (pressure_grads[a].transpose() * pressure)
+                                   .array()
                              - source.col(component).array();
 
         for (std::size_t k = 0; k < n; ++k) {
@@ -214,7 +225,7 @@ NavierStokesElement<Basis, n>::flow(
         }
     }
 
-    // |u| = sqrt(u · u + ε²), and τ_M = 1 / (c μ / h² + 2 |u| / h)
+    // |u| = sqrt(u · u + ε²), and τ_M = 1 / (c μ / h² + 2 |u| / h + σ)
     const Scalar floor = std::numeric_limits<Scalar>::epsilon();
     Eigen::ArrayX<Scalar> squared =
         Eigen::ArrayX<Scalar>::Constant(h.size(), floor * floor);
@@ -224,7 +235,7 @@ NavierStokesElement<Basis, n>::flow(
 
     result.speed = squared.sqrt();
     result.tau = 1 / (stabilization_ * viscosity / h.square()
-                      + 2 * result.speed / h);
+                      + 2 * result.speed / h + reaction_);
 
     return result;
 }
@@ -253,13 +264,15 @@ NavierStokesElement<Basis, n>::momentum_derivative(
         values.physical_hessians(field);
     const Scalar viscosity = this->viscosity();
 
-    // N_j ∂_b u_a − μ ∂_a ∂_b N_j, and for a = b also u · ∇N_j − μ ΔN_j
+    // N_j ∂_b u_a − μ ∂_a ∂_b N_j, and for a = b also
+    // σ N_j + u · ∇N_j − μ ΔN_j
     Eigen::MatrixX<Scalar> result =
         values.values(field) * state.gradient[a][b].matrix().asDiagonal()
         - viscosity * hessians[pair_index<n>(a, b)];
 
     if (a == b) {
-        result += convected(values.physical_gradients(field), state);
+        result += reaction_ * values.values(field)
+                  + convected(values.physical_gradients(field), state);
 
         for (std::size_t k = 0; k < n; ++k)
             result -= viscosity * hessians[pair_index<n>(k, k)];

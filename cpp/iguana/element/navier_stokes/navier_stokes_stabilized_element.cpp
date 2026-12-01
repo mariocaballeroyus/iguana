@@ -16,8 +16,8 @@ namespace iguana
 
 template<typename Basis, std::size_t n>
 NavierStokesStabilizedElement<Basis, n>::NavierStokesStabilizedElement(
-    Scalar viscosity, Scalar stabilization)
-    : Base(viscosity, stabilization)
+    Scalar viscosity, Scalar stabilization, Scalar reaction)
+    : Base(viscosity, stabilization, reaction)
 {
 }
 
@@ -43,8 +43,9 @@ void NavierStokesStabilizedElement<Basis, n>::local_tangent(
     const Eigen::Index pressure_row = Base::first_row(values, n);
     const Eigen::Index pressure_rows = pressure_grads[0].rows();
 
-    // τ_C = h² / (c τ_M), and div u
-    const Eigen::ArrayX<Scalar> tau_c = h.square() / (c * state.tau);
+    // τ_C = μ + 2 |u| h / c, and div u
+    const Eigen::ArrayX<Scalar> tau_c =
+        this->viscosity() + 2 * state.speed * h / c;
     Eigen::ArrayX<Scalar> divergence = Eigen::ArrayX<Scalar>::Zero(w.size());
 
     for (std::size_t k = 0; k < n; ++k)
@@ -132,9 +133,9 @@ void NavierStokesStabilizedElement<Basis, n>::local_residual(
         values.physical_gradients(Base::field_of(num_fields, n));
     const Eigen::Index pressure_row = Base::first_row(values, n);
 
-    // τ_C = h² / (c τ_M), and div u
+    // τ_C = μ + 2 |u| h / c, and div u
     const Eigen::ArrayX<Scalar> tau_c =
-        h.square() / (this->stabilization() * state.tau);
+        this->viscosity() + 2 * state.speed * h / this->stabilization();
     Eigen::ArrayX<Scalar> divergence = Eigen::ArrayX<Scalar>::Zero(w.size());
 
     for (std::size_t k = 0; k < n; ++k)
