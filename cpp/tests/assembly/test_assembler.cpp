@@ -13,6 +13,7 @@
 #include <functional>
 #include <initializer_list>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Core>
@@ -3646,18 +3647,20 @@ TEST_CASE("Skeleton multipliers impose a quadratic flow across the faces "
     Eigen::VectorXd exact(flow.size() + multipliers.size());
     exact << flow, multipliers;
 
-    // The four sides alone, then as one loop
+    // The four sides alone, then as one loop, and both stabilized, which
+    // the exact flow leaves as they are, as λ is its pressure
     const std::vector<std::vector<int>> loop{{0, 1, 2, 3}};
+    const std::vector<std::pair<std::vector<std::vector<int>>, double>>
+        variants{{{}, 0.}, {loop, 0.}, {{}, .4}, {loop, .4}};
 
-    for (const std::vector<std::vector<int>>& loops : {
-                 std::vector<std::vector<int>>{}, loop}) {
+    for (const auto& [loops, stabilization] : variants) {
         // Linear multipliers of two elements on each side, which hold the
         // pressure p = x + y there
         const iguana::SkeletonMultiplierCondition<Basis, 2> condition(
             {std::cref(traces[0]), std::cref(traces[1])},
             {std::cref(viscous[0]), std::cref(viscous[1])}, pressure,
             side_bases(), faces, projection, 2, 40. * viscosity, true, {},
-            loops);
+            loops, stabilization);
 
         iguana::Assembler<Basis, 2> assembler(space, patch, true, {},
                                               {std::cref(condition)});
@@ -3699,7 +3702,7 @@ TEST_CASE("Skeleton multipliers impose a quadratic flow across the faces "
                                assemble)
                 < 1e-12);
 
-        if (loops.empty())
+        if (loops.empty() || stabilization > 0)
             continue;
 
         // On the loop, the last multiplier ties the level of λ to the pressure:
@@ -3777,7 +3780,8 @@ TEST_CASE("Skeleton multipliers need a trace and a flux per component, a "
     const Condition::Fluxes fluxes{std::cref(viscous_x), std::cref(viscous_y)};
 
     // A trace short of the components, a negative order, no penalty for the
-    // symmetric method and a negative one for the skew-symmetric method
+    // symmetric method, a negative one for the skew-symmetric method, and a
+    // negative stabilization
     REQUIRE_THROWS_AS(Condition({std::cref(along_x)}, fluxes, pressure,
                                 side_bases(), faces, projection, 2, 1.),
                       std::invalid_argument);
@@ -3789,6 +3793,9 @@ TEST_CASE("Skeleton multipliers need a trace and a flux per component, a "
                       std::invalid_argument);
     REQUIRE_THROWS_AS(Condition(velocity, fluxes, pressure, side_bases(),
                                 faces, projection, 2, -1., false),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS(Condition(velocity, fluxes, pressure, side_bases(),
+                                faces, projection, 2, 1., true, {}, {}, -1.),
                       std::invalid_argument);
 
     // A side without a basis, a basis short of its side, and multipliers so
