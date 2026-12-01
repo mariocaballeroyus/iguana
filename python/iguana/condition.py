@@ -1013,6 +1013,7 @@ class SkeletonMultiplierCondition:
         symmetric: bool = True,
         num_points: int | None = None,
         pin: bool = True,
+        stabilization: float = 0.,
     ) -> None:
         """Initialize the condition imposing the velocity of a fluid.
 
@@ -1049,6 +1050,16 @@ class SkeletonMultiplierCondition:
         Leave the pin off for an open boundary, or with a ghost penalty on
         the pressure, which leaves the velocity some divergence.
 
+        Stabilized, each row of a multiplier but the pinned ones also tests
+        what the multipliers stand for: it subtracts γ |j| h (λ − p) / μ,
+        integrated against its test function over the faces, with γ the
+        stabilization, j the jump of the weights, h the size of the cells
+        at each point, p the pressure expanded to the closest points and μ
+        the viscosity. The term vanishes on the exact flow, whose pressure
+        the multipliers are, and leaves the continuity equations as they
+        are. It keeps the saddle point stable on multipliers as fine as the
+        cells, and unpinned, it fixes their level itself.
+
         Args:
             trace: The velocity u of a `StokesElement`, Galerkin or
                 stabilized.
@@ -1079,6 +1090,9 @@ class SkeletonMultiplierCondition:
                 them, one more than the highest degree of the patch.
             pin: Whether each loop of the boundary ties the level of its
                 multipliers to the pressure.
+            stabilization: The coefficient γ of the stabilization of the
+                multipliers, dimensionless and non-negative, zero to leave
+                it out.
 
         Raises:
             TypeError: If the trace is not the velocity of a fluid, if the
@@ -1091,8 +1105,8 @@ class SkeletonMultiplierCondition:
                 method, if the order or the degree is negative, if the
                 elements are not positive or not one per face, if a closed
                 face has no more elements than the degree, if a multiplier
-                is read at no closest point, or if, pinned, a face does not
-                lie on a loop.
+                is read at no closest point, if, pinned, a face does not lie
+                on a loop, or if the stabilization is negative.
         """
         if not isinstance(trace, StokesElement.U):
             raise TypeError('the trace must be the velocity of a fluid')
@@ -1106,6 +1120,9 @@ class SkeletonMultiplierCondition:
 
         if not penalty >= 0.:
             raise ValueError('the penalty must be non-negative')
+
+        if not stabilization >= 0.:
+            raise ValueError('the stabilization must be non-negative')
 
         if order is None:
             order = max(patch.degrees)
@@ -1135,6 +1152,7 @@ class SkeletonMultiplierCondition:
         self._penalty = float(penalty)
         self._symmetric = bool(symmetric)
         self._pin = bool(pin)
+        self._stabilization = float(stabilization)
         self._values = _values(np.array(projection.positions), values,
                                trace._shape)
 
@@ -1144,7 +1162,8 @@ class SkeletonMultiplierCondition:
             trace._cpp_fluxes(patch, pressure=False),
             trace._element.p._cpp_traces(patch)[0], bases, quadrature,
             projection, int(order), self._penalty, self._symmetric,
-            periodic=closed, loops=loops if self._pin else [])]
+            periodic=closed, loops=loops if self._pin else [],
+            stabilization=self._stabilization / trace._element.viscosity)]
 
         # Coefficients of the multipliers, which a solve sets
         self._coefficients: list[npt.NDArray[np.float64]] | None = None
@@ -1207,6 +1226,11 @@ class SkeletonMultiplierCondition:
         return self._pin
 
     @property
+    def stabilization(self) -> float:
+        """Coefficient of the stabilization of the multipliers."""
+        return self._stabilization
+
+    @property
     def closest_points(self) -> npt.NDArray[np.float64]:
         """Closest point on the boundary of each face point, where the
         values and the multipliers apply, of shape `(num_points, 2)`."""
@@ -1235,9 +1259,11 @@ class SkeletonMultiplierCondition:
     def __repr__(self) -> str:
         skew = '' if self._symmetric else ', symmetric=False'
         loose = '' if self._pin else ', pin=False'
+        stabilized = (f', stabilization={self._stabilization}'
+                      if self._stabilization else '')
         return (f'SkeletonMultiplierCondition({self._trace!r}, '
                 f'penalty={self._penalty}, degree={self._degree}{skew}'
-                f'{loose})')
+                f'{loose}{stabilized})')
 
 
 def _check_test_pressure(
