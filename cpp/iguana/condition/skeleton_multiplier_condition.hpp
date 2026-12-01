@@ -35,8 +35,9 @@ namespace iguana
  *     + s j ( {{2μ ε(v) n}}_γ · τ, ({{S u}}_γ − g) · τ )_F
  *     + β |j| ( {{S v}}_γ · τ, ({{S u}}_γ − g) · τ / h )_F
  *     + j ( v · n, λ ∘ s − {{S p}}_γ + {{p}}_γ )_F
- *     + j ( μ_k ∘ s − c_k, ({{S u}}_γ − g) · n )_F,    k ≠ ℓ
- *     + |j| ( 1, λ ∘ s − {{S p}}_γ )_F,                k = ℓ
+ *     + j ( μ_k ∘ s − c_k, ({{S u}}_γ − g) · n )_F,          k ≠ ℓ
+ *     − ε |j| ( μ_k ∘ s − c_k, h (λ ∘ s − {{S p}}_γ) )_F,    k ≠ ℓ
+ *     + |j| ( 1, λ ∘ s − {{S p}}_γ )_F,                      k = ℓ
  *     c_k = m_k / Σ_{i ∈ L} m_i,    m_k = ∫ μ_k dt
  *
  * @details The counterpart of LagrangeMultiplierCondition in the
@@ -53,7 +54,8 @@ namespace iguana
  *          point, takes Nitsche's penalty and adjoint term, and nothing is
  *          tested by the pressure functions, so that a divergence-conforming
  *          velocity stays free of divergence. The multipliers must be
- *          coarser than the cells, for the saddle point to be stable.
+ *          coarser than the cells, for the saddle point to be stable,
+ *          unless they are stabilized.
  *
  *          On a divergence-conforming velocity, free of divergence in every
  *          cell, the constant multiplier would test the net flux through a
@@ -64,7 +66,19 @@ namespace iguana
  *          integrals in the parameters of their faces, and its last
  *          multiplier ℓ ties the level of λ to the pressure at the closest
  *          points instead, adding to the matrix of the multipliers. Without
- *          loops, the shares vanish and no multiplier is tied
+ *          loops, the shares vanish and no multiplier is tied.
+ *
+ *          Given a stabilization ε, the Barbosa-Hughes stabilization, the
+ *          other rows of the multipliers also test what λ stands for, its
+ *          difference from the shifted pressure, scaled by the size h of
+ *          the cells. It keeps the saddle point stable on multipliers as
+ *          fine as the cells, and on the exact flow, whose pressure λ is at
+ *          the closest points, it vanishes. It leaves the continuity
+ *          equations as they are, and without loops it fixes the level of
+ *          λ itself. Its h = γ h_{+} + (1 − γ) h_{-} weights the sizes of
+ *          the two cells as the tangential penalty does: on square cells of
+ *          one size it is their side, the smallest knot span of the two
+ *          cells, from which it differs elsewhere
  *
  * @tparam Basis Basis of the patch, TensorBSpline or TensorNURBS
  * @tparam n Dimension of the physical space of the patch, two, the
@@ -111,14 +125,18 @@ public:
      *        face that is a closed curve, as BoundaryBasis takes it
      * @param loops Faces of each closed loop of the boundary, none to leave
      *        the level of the multipliers to their constant
+     * @param stabilization Coefficient ε of the stabilization of the
+     *        multipliers, which the size of the cells scales, γ / μ for a
+     *        dimensionless γ, non-negative, zero to leave it out
      *
      * @throws std::invalid_argument If there are not n traces and n fluxes,
      *         if the order is negative, if the penalty is negative, or zero
      *         for the symmetric method, if BoundaryBasis rejects the bases,
      *         if a closest point lies on a face without a basis or outside
      *         the interval of its basis, if no closest point reads a
-     *         multiplier, or if, given loops, a loop is empty or a face of
-     *         the boundary does not lie in exactly one
+     *         multiplier, if, given loops, a loop is empty or a face of the
+     *         boundary does not lie in exactly one, or if the stabilization
+     *         is negative
      *
      * @pre The traces, the fluxes, @p quadrature and @p projection outlive
      *      the condition, which keeps references to them
@@ -129,7 +147,8 @@ public:
         const QuadratureSkeleton<Scalar, dim>& quadrature,
         const BoundaryProjection<Scalar>& projection, int order,
         Scalar penalty, bool symmetric = true, std::vector<bool> periodic = {},
-        const std::vector<std::vector<int>>& loops = {});
+        const std::vector<std::vector<int>>& loops = {},
+        Scalar stabilization = 0);
 
     /// @brief Number of multipliers, of all the faces of the boundary
     constexpr int num_multipliers() const noexcept
@@ -155,6 +174,10 @@ public:
     /// @brief Whether the adjoint term is that of the symmetric method
     constexpr bool symmetric() const noexcept
     { return symmetric_; }
+
+    /// @brief Coefficient ε of the stabilization of the multipliers
+    constexpr Scalar stabilization() const noexcept
+    { return stabilization_; }
 
     /// @brief Multipliers of each loop, increasing, its last one ℓ tying
     ///        the level of λ to the pressure
@@ -267,9 +290,9 @@ public:
      * @brief Constraint of the multipliers read on one face on the normal
      *        component of the shifted velocity, a row per multiplier of
      *        active_on() and a column per row of local_tangent(), and its
-     *        load, the normal component of the velocity imposed. The row
-     *        of the last multiplier of a loop takes the shifted pressure
-     *        instead, without load
+     *        load, the normal component of the velocity imposed. The
+     *        stabilization adds the shifted pressure, and the row of the
+     *        last multiplier of a loop takes it instead, without load
      *
      * @param shifted_before Values of the cell before the face expanded to
      *        the closest points
@@ -297,10 +320,13 @@ public:
                           Eigen::VectorX<Scalar>& load) const;
 
     /**
-     * @brief Multipliers tied to the pressure on one face, a row and a
-     *        column per multiplier of active_on(), nonzero only in the row
-     *        of the last multiplier of each loop
+     * @brief Matrix of the multipliers read on one face, a row and a column
+     *        per multiplier of active_on(), the stabilization in its rows
+     *        and the tie to the pressure in the row of the last multiplier
+     *        of each loop instead, zero without either
      *
+     * @param before Values of the cell before the face at its points
+     * @param after Values of the cell after the face at the same points
      * @param cell_weights Weights of the test functions on the two cells
      * @param weights Face weights, one per point
      * @param first First of the points in the quadrature
@@ -308,7 +334,9 @@ public:
      *
      * @pre As for local_tangent()
      */
-    void local_pinning(const std::array<Scalar, 2>& cell_weights,
+    void local_pinning(const ElementValues<Basis, n>& before,
+                       const ElementValues<Basis, n>& after,
+                       const std::array<Scalar, 2>& cell_weights,
                        const Eigen::VectorX<Scalar>& weights, int first,
                        Eigen::MatrixX<Scalar>& pinning) const;
 
@@ -388,6 +416,9 @@ private:
 
     /// @brief Whether the adjoint term is that of the symmetric method
     bool symmetric_;
+
+    /// @brief Coefficient ε of the stabilization of the multipliers
+    Scalar stabilization_;
 };
 
 } // namespace iguana
