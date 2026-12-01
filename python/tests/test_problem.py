@@ -119,10 +119,10 @@ def parallelogram():
         for side in range(4)])
 
 
-def square():
+def square(scale=1.):
     """Square of side 1 inside the rectangle of sides 2 and 3, of straight
-    sides counterclockwise."""
-    lower, upper = np.array([.5, 1.25]), np.array([1.5, 2.25])
+    sides counterclockwise, both scaled by a factor."""
+    lower, upper = scale * np.array([.5, 1.25]), scale * np.array([1.5, 2.25])
     corners = np.array([lower, [upper[0], lower[1]], upper,
                         [lower[0], upper[1]]])
 
@@ -419,16 +419,14 @@ def test_pressure_free_test_side_across_faces():
     assert np.abs(u_y - exact_y).max() < 1e-8
 
 
-def test_stokes_flow_by_skeleton_multipliers():
-    """Inside a square, on a divergence-conforming space that keeps every
-    function, multipliers on its sides impose the normal velocity across the
-    faces where the weights jump, and Nitsche's method the tangential one.
-    The continuity equations take nothing from the boundary, the flow is
-    exact in the square, and the multipliers are the pressure at the closest
-    points, with the constant its reference fixes, to the round-off that the
-    saddle point amplifies more than Nitsche's method alone."""
-    patch = iguana.create_rectangle(lengths=(2., 3.), elements=(6, 6))
-    boundary = square()
+def multipliers_problem(stabilization, scale=1.):
+    """Stokes problem of the quadratic flow inside the square, on a
+    divergence-conforming space that keeps every function, with skeleton
+    multipliers of a stabilization across the faces where the weights jump
+    and multipliers on the bottom of the patch, both scaled by a factor."""
+    patch = iguana.create_rectangle(lengths=(2. * scale, 3. * scale),
+                                    elements=(6, 6))
+    boundary = square(scale)
     cell_types, fractions = classify_cells(patch, boundary)
     space = MixedFunctionSpace.divergence_conforming(patch)
     _, velocity, body_force = stokes()
@@ -441,8 +439,8 @@ def test_stokes_flow_by_skeleton_multipliers():
 
     condition = SkeletonMultiplierCondition(element.u, patch, cell_types,
                                             boundary, velocity,
-                                            40. * element.viscosity)
-    assert condition.multipliers is None
+                                            40. * element.viscosity,
+                                            stabilization=stabilization)
 
     # On the bottom of the patch, beyond the square, the extension of the
     # flow holds its normal velocity, so that the multipliers of a boundary
@@ -450,7 +448,7 @@ def test_stokes_flow_by_skeleton_multipliers():
     bottom = LagrangeMultiplierCondition(
         element.u, QuadratureBoundary(patch, Boundary([iguana.create_curve(
             degree=1, knots=[0., 0., 1., 1.],
-            control_points=[(0., 0.), (2., 0.)])]), 3),
+            control_points=[(0., 0.), (2. * scale, 0.)])]), 3),
         velocity, normal=True)
 
     ghosts = [GhostPenalty(trace, patch, cell_types, .1)
@@ -459,8 +457,28 @@ def test_stokes_flow_by_skeleton_multipliers():
                             cell_weights=fractions,
                             conditions=[condition, bottom],
                             stabilizations=ghosts,
-                            pressure_reference=(1., 1.75),
+                            pressure_reference=(scale, 1.75 * scale),
                             petsc_options_prefix='multipliers_gsbm_')
+
+    return problem, condition, bottom
+
+
+@pytest.mark.parametrize('stabilization', [0., 1e-3, .1, 1., 10.])
+def test_stokes_flow_by_skeleton_multipliers(stabilization):
+    """Inside a square, on a divergence-conforming space that keeps every
+    function, multipliers on its sides impose the normal velocity across the
+    faces where the weights jump, and Nitsche's method the tangential one.
+    The continuity equations take nothing from the boundary, the flow is
+    exact in the square, and the multipliers are the pressure at the closest
+    points, with the constant its reference fixes, to the round-off that the
+    saddle point amplifies more than Nitsche's method alone. Stabilized, as
+    they are that pressure, they stay so."""
+    problem, condition, bottom = multipliers_problem(stabilization)
+    space = problem._space
+    element = condition.trace._element
+    _, velocity, _ = stokes()
+    assert condition.multipliers is None
+
     u_x, u_y, p = problem.solve()
 
     # The load of the continuity equations, before those of the multipliers
@@ -482,6 +500,33 @@ def test_stokes_flow_by_skeleton_multipliers():
     assert np.abs(condition.multipliers - constant
                   - condition.closest_points.sum(axis=1)).max() < 1e-7
     assert np.abs(bottom.multipliers).max() < 1e-7
+
+
+def test_stabilized_skeleton_multipliers_scale_with_the_cells():
+    """The stabilization adds − (γ / μ) |j| (μ_k − c_k, h μ_l) to the matrix
+    of the multipliers, off the row that ties them to the pressure: nothing
+    without it, a matrix linear in γ with a negative diagonal, and four
+    times as large on cells twice as large, whose faces and sizes double."""
+    def multiplier_matrix(stabilization, scale=1.):
+        """Rows of the skeleton multipliers, the last unknowns, but the last
+        one, in their columns."""
+        problem, condition, _ = multipliers_problem(stabilization, scale)
+        problem.solve()
+        count = condition._cpp_conditions[0].num_multipliers
+        size = problem.A.getSize()[0]
+        rows = np.arange(size - count, size - 1, dtype=PETSc.IntType)
+        columns = np.arange(size - count, size, dtype=PETSc.IntType)
+
+        return problem.A.getValues(rows, columns)
+
+    matrix = multiplier_matrix(.5)
+
+    assert np.abs(multiplier_matrix(0.)).max() == 0.
+    assert np.all(np.diagonal(matrix) < 0.)
+    assert np.allclose(multiplier_matrix(1.), 2. * matrix, rtol=1e-12,
+                       atol=0.)
+    assert np.allclose(multiplier_matrix(.5, 2.), 4. * matrix, rtol=1e-12,
+                       atol=0.)
 
 
 def test_stokes_flow_by_the_generalized_shifted_boundary_method():

@@ -141,12 +141,12 @@ SkeletonMultiplierCondition<Basis, n>::SkeletonMultiplierCondition(
     const QuadratureSkeleton<Scalar, dim>& quadrature,
     const BoundaryProjection<Scalar>& projection, int order, Scalar penalty,
     bool symmetric, std::vector<bool> periodic,
-    const std::vector<std::vector<int>>& loops)
+    const std::vector<std::vector<int>>& loops, Scalar stabilization)
     : velocity_(std::move(velocity)), fluxes_(std::move(fluxes)),
       pressure_(pressure), basis_(std::move(bases), std::move(periodic)),
       shares_(Eigen::VectorX<Scalar>::Zero(basis_.num_functions())),
       quadrature_(quadrature), projection_(projection), order_(order),
-      penalty_(penalty), symmetric_(symmetric)
+      penalty_(penalty), symmetric_(symmetric), stabilization_(stabilization)
 {
     if (velocity_.size() != n || fluxes_.size() != n)
         throw std::invalid_argument("SkeletonMultiplierCondition: "
@@ -165,6 +165,11 @@ SkeletonMultiplierCondition<Basis, n>::SkeletonMultiplierCondition(
     if (penalty < 0)
         throw std::invalid_argument("SkeletonMultiplierCondition: "
                                     "the penalty must be non-negative");
+
+    if (stabilization < 0)
+        throw std::invalid_argument("SkeletonMultiplierCondition: "
+                                    "the stabilization must be "
+                                    "non-negative");
 
     basis_.check(projection_.faces, projection_.parameters);
 
@@ -296,6 +301,30 @@ SkeletonMultiplierCondition<Basis, n>::multiplier_values(int first,
                              - multipliers.begin();
             values(row, q) = functions(static_cast<Eigen::Index>(k));
         }
+    }
+
+    return values;
+}
+
+template<typename Basis, std::size_t n>
+Eigen::MatrixX<typename Basis::Scalar>
+SkeletonMultiplierCondition<Basis, n>::mean_free_values(int first,
+                                                        int count) const
+{
+    Eigen::MatrixX<Scalar> values = multiplier_values(first, count);
+
+    if (loops_.empty())
+        return values;
+
+    std::vector<int> multipliers;
+    active_on(first, count, multipliers);
+    const Eigen::VectorX<Scalar> ones = Eigen::VectorX<Scalar>::Ones(count);
+
+    for (std::size_t row = 0; row < multipliers.size(); ++row) {
+        const int k = multipliers[row];
+        const int loop = multiplier_loops_[static_cast<std::size_t>(k)];
+        values.row(static_cast<Eigen::Index>(row)) -=
+            shares_(k) * on_loop(ones, first, loop).transpose();
     }
 
     return values;
@@ -477,22 +506,10 @@ void SkeletonMultiplierCondition<Basis, n>::local_constraint(
     std::vector<int> multipliers;
     active_on(first, count, multipliers);
 
-    // μ_k ∘ s − c_k, the share of the constant taken out on the points of
-    // the loop of k
-    Eigen::MatrixX<Scalar> tested = multiplier_values(first, count);
-
-    if (!loops_.empty()) {
-        const Eigen::VectorX<Scalar> ones = Eigen::VectorX<Scalar>::Ones(count);
-
-        for (std::size_t row = 0; row < multipliers.size(); ++row) {
-            const int k = multipliers[row];
-            const int loop = multiplier_loops_[static_cast<std::size_t>(k)];
-            tested.row(static_cast<Eigen::Index>(row)) -=
-                shares_(k) * on_loop(ones, first, loop).transpose();
-        }
-    }
-
-    tested = jump * tested * weights.asDiagonal();
+    // μ_k ∘ s − c_k, the test functions of the rows
+    const Eigen::MatrixX<Scalar> mean_free = mean_free_values(first, count);
+    const Eigen::MatrixX<Scalar> tested =
+        jump * mean_free * weights.asDiagonal();
 
     // B_kj = j ( μ_k ∘ s − c_k, {{S N_j}}_γ · n )_F
     //      ≈ Σ_q w_q j (μ_k(s_q) − c_k) ({{S N_j}}_γ · n)(x_q)
@@ -501,13 +518,28 @@ void SkeletonMultiplierCondition<Basis, n>::local_constraint(
     // G_k = j ( μ_k ∘ s − c_k, g · n )_F
     load = tested * (data.array() * normals.array()).rowwise().sum().matrix();
 
-    // The last multiplier ℓ of each loop ties λ to the shifted pressure
+    // The shifted pressure, which the stabilization tests and the last
+    // multiplier ℓ of each loop ties λ to
     Eigen::MatrixX<Scalar> rows_before;
     Eigen::MatrixX<Scalar> rows_after;
     pressure_.local_trace(shifted_before, rows_before);
     pressure_.local_trace(shifted_after, rows_after);
     const Eigen::MatrixX<Scalar> pressure =
         mean_rows(rows_before, rows_after, gamma);
+
+    // B_kj += ε |j| ( μ_k ∘ s − c_k, h {{S P_j}}_γ )_F
+    //       ≈ Σ_q w_q ε |j| h_q (μ_k(s_q) − c_k) {{S P_j}}_γ(x_q)
+    // with h = {{h}}, the shift leaving the sizes of the cells as they are,
+    // the pinned rows overwritten below
+    if (stabilization_ > 0) {
+        const Eigen::VectorX<Scalar> sizes =
+            gamma * shifted_before.sizes()
+            + (1 - gamma) * shifted_after.sizes();
+
+        constraint += stabilization_ * std::abs(jump) * mean_free
+                      * weights.cwiseProduct(sizes).asDiagonal()
+                      * pressure.transpose();
+    }
 
     for (std::size_t loop = 0; loop < loops_.size(); ++loop) {
         const auto row =
@@ -528,22 +560,37 @@ void SkeletonMultiplierCondition<Basis, n>::local_constraint(
 
 template<typename Basis, std::size_t n>
 void SkeletonMultiplierCondition<Basis, n>::local_pinning(
+    const ElementValues<Basis, n>& before,
+    const ElementValues<Basis, n>& after,
     const std::array<Scalar, 2>& cell_weights,
     const Eigen::VectorX<Scalar>& weights, int first,
     Eigen::MatrixX<Scalar>& pinning) const
 {
     const Scalar jump = cell_weights[0] - cell_weights[1];
+    const Scalar gamma = cell_weights[0] / (cell_weights[0] + cell_weights[1]);
     const int count = static_cast<int>(weights.size());
     std::vector<int> multipliers;
     active_on(first, count, multipliers);
 
     const Eigen::Index size = std::ssize(multipliers);
+    const Eigen::MatrixX<Scalar> values = multiplier_values(first, count);
     pinning.setZero(size, size);
+
+    // P_kl = − ε |j| ( μ_k ∘ s − c_k, h μ_l ∘ s )_F
+    //      ≈ − Σ_q w_q ε |j| h_q (μ_k(s_q) − c_k) μ_l(s_q)
+    // with h = {{h}}, the pinned rows overwritten below
+    if (stabilization_ > 0) {
+        const Eigen::VectorX<Scalar> sizes =
+            gamma * before.sizes() + (1 - gamma) * after.sizes();
+
+        pinning = -stabilization_ * std::abs(jump)
+                  * mean_free_values(first, count)
+                  * weights.cwiseProduct(sizes).asDiagonal()
+                  * values.transpose();
+    }
 
     if (loops_.empty())
         return;
-
-    const Eigen::MatrixX<Scalar> values = multiplier_values(first, count);
 
     for (std::size_t loop = 0; loop < loops_.size(); ++loop) {
         const auto row =

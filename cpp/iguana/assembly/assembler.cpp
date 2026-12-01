@@ -528,7 +528,8 @@ void sparsity_pattern(const MixedFunctionSpace<Basis>& space,
  * is active, those of both cells of every face where it is read for a
  * skeleton condition, both ways, and with itself, so that its row has a
  * diagonal. The multipliers of a loop of a skeleton condition pair with
- * each other instead, for the row that ties them to the pressure
+ * each other instead, for the row that ties them to the pressure, and so
+ * do those read on one face of a stabilized one, for its stabilization
  *
  * @param space Space whose degrees of freedom number the rows of the
  *        pattern
@@ -554,9 +555,9 @@ void add_multipliers(
     const int num_dofs = space.num_dofs();
 
     // The degrees of freedom of the cells where each multiplier is active,
-    // condition after condition, and the multipliers of its loop
+    // condition after condition, and the multipliers it pairs with
     std::vector<std::vector<int>> multiplier_dofs;
-    std::vector<std::vector<int>> loop_multipliers;
+    std::vector<std::vector<int>> multiplier_pairs;
     std::vector<int> active;
     std::vector<int> dofs;
 
@@ -586,11 +587,11 @@ void add_multipliers(
             quadrature = condition.quadrature();
         const std::size_t first = multiplier_dofs.size();
         multiplier_dofs.resize(first + condition.num_multipliers());
-        loop_multipliers.resize(multiplier_dofs.size());
+        multiplier_pairs.resize(multiplier_dofs.size());
 
         for (const std::vector<int>& loop : condition.loops()) {
             for (const int multiplier : loop) {
-                std::vector<int>& paired = loop_multipliers[first + multiplier];
+                std::vector<int>& paired = multiplier_pairs[first + multiplier];
 
                 for (const int other : loop)
                     paired.push_back(static_cast<int>(first) + other);
@@ -609,6 +610,16 @@ void add_multipliers(
                     std::vector<int>& coupled =
                         multiplier_dofs[first + multiplier];
                     coupled.insert(coupled.end(), dofs.begin(), dofs.end());
+                }
+            }
+
+            if (condition.stabilization() > 0) {
+                for (const int multiplier : active) {
+                    std::vector<int>& paired =
+                        multiplier_pairs[first + multiplier];
+
+                    for (const int other : active)
+                        paired.push_back(static_cast<int>(first) + other);
                 }
             }
         }
@@ -647,7 +658,7 @@ void add_multipliers(
             static_cast<PetscInt>(extended_columns.size()));
     }
 
-    loop_multipliers.resize(multiplier_dofs.size());
+    multiplier_pairs.resize(multiplier_dofs.size());
 
     for (std::size_t multiplier = 0; multiplier < multiplier_dofs.size();
          ++multiplier) {
@@ -655,8 +666,11 @@ void add_multipliers(
                                 multiplier_dofs[multiplier].begin(),
                                 multiplier_dofs[multiplier].end());
 
-        // Its loop, increasing and itself included, or its diagonal alone
-        const std::vector<int>& paired = loop_multipliers[multiplier];
+        // Its loop and those read with it, each once, increasing and
+        // itself included, or its diagonal alone
+        std::vector<int>& paired = multiplier_pairs[multiplier];
+        std::ranges::sort(paired);
+        paired.erase(std::ranges::unique(paired).begin(), paired.end());
 
         if (paired.empty())
             extended_columns.push_back(num_dofs
@@ -2055,11 +2069,12 @@ void Assembler<Basis, n>::assemble_tangent(
             fold_columns(coupling, positions, std::ssize(dofs), folded);
             add_to_matrix(tangent_, dofs, multipliers, folded.transpose());
 
-            // P between the multipliers of the loops, which tie them to the
-            // pressure
-            if (!condition.loops().empty()) {
-                condition.local_pinning(side_weights, weights, first,
-                                        pinning);
+            // P between the multipliers, which the stabilization and the
+            // loops tie to the pressure
+            if (!condition.loops().empty()
+                || condition.stabilization() > 0) {
+                condition.local_pinning(before, after, side_weights, weights,
+                                        first, pinning);
                 add_to_matrix(tangent_, multipliers, pinning);
             }
         });
@@ -2129,7 +2144,8 @@ void Assembler<Basis, n>::assemble_residual(
                                        side_weights, weights, normals,
                                        imposed, first, constraint,
                                        constraint_load);
-            condition.local_pinning(side_weights, weights, first, pinning);
+            condition.local_pinning(before, after, side_weights, weights,
+                                    first, pinning);
 
             // R_u += K u − F + Cᵀ λ in the rows of both cells, and
             // R_λ = B u + P λ − G in those of the multipliers
