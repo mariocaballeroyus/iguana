@@ -346,15 +346,18 @@ class NavierStokesElement:
     def _cpp_element(
         self,
         patch: PlanarPatch,
+        reaction: float = 0.,
     ) -> (_cpp.NavierStokesElement2d | _cpp.NavierStokesStabilizedElement2d
           | _cpp.THBNavierStokesElement2d
           | _cpp.THBNavierStokesStabilizedElement2d):
         """The compiled element on a planar patch, the only one problems
-        lie on so far."""
+        lie on so far, with the reaction of a step of backward Euler, the
+        inverse of the step, none for the steady problem."""
         name = ('NavierStokesStabilizedElement2d'
                 if self._pressure_stabilization else 'NavierStokesElement2d')
 
-        return patch._cpp_class(name)(self._viscosity, self._stabilization)
+        return patch._cpp_class(name)(self._viscosity, self._stabilization,
+                                      reaction)
 
     def __repr__(self) -> str:
         pressure = (', pressure_stabilization=True'
