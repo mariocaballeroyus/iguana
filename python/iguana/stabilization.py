@@ -75,6 +75,7 @@ class GhostPenalty:
         cell_types: Sequence[CellType],
         penalty: float,
         faces: str = 'all',
+        normalized: bool = False,
     ) -> None:
         """Initialize the ghost penalty on a trace.
 
@@ -110,6 +111,16 @@ class GhostPenalty:
         stabilization and zero without. The penalty given stays positive
         for every trace.
 
+        Normalized, the penalty is divided on each face by
+        (p!)^2 (2p + 1), with p the degree of each field across it. The
+        term on a face is then the squared difference over a cell between
+        its polynomial and that of its neighbour extended into it, so that
+        on equal cells of maximal continuity it is `VolumeGhostPenalty`
+        with half the penalty, whatever the degrees, such as those of the
+        components of a divergence-conforming velocity, which differ by
+        component and by face. Without it, the same penalty acts more
+        strongly the higher the degree.
+
         Args:
             trace: The trace whose jumps are penalized, such as the field u
                 of `PoissonElement`, or the velocity u or the pressure p of
@@ -123,6 +134,8 @@ class GhostPenalty:
             faces: The faces it acts on: `'all'`, `'cut'`, those of the cut
                 cells, `'outside'`, those between two outside cells, or
                 `'global'`, every interior face.
+            normalized: Whether to divide the penalty by (p!)^2 (2p + 1),
+                with p the degree of each field across each face.
 
         Raises:
             TypeError: If the trace is not one of a Poisson or a Stokes
@@ -137,6 +150,7 @@ class GhostPenalty:
         self._patch = patch
         self._penalty = float(penalty)
         self._faces = faces
+        self._normalized = bool(normalized)
 
         # Along a face, the squared jumps are polynomials of twice the degree
         # along it, which one point more than the degree integrates exactly
@@ -172,6 +186,12 @@ class GhostPenalty:
         `'global'`."""
         return self._faces
 
+    @property
+    def normalized(self) -> bool:
+        """Whether the penalty is divided by (p!)^2 (2p + 1) on each
+        face."""
+        return self._normalized
+
     def _add_to(self, form: _cpp.Form2d | _cpp.THBForm2d) -> None:
         """Add the integral of the penalty to the compiled form of a planar
         problem, assembled with its faces coupled."""
@@ -179,13 +199,15 @@ class GhostPenalty:
 
         for trace in self._trace._cpp_traces(self._patch):
             penalty = self._patch._cpp_class('SkeletonGhostPenalty2d')(
-                trace, factor * self._penalty, scaling)
+                trace, factor * self._penalty, scaling,
+                normalized=self._normalized)
             form.add_skeleton_integral(penalty, self._quadrature)
 
     def __repr__(self) -> str:
         faces = '' if self._faces == 'all' else f', faces={self._faces!r}'
+        normalized = ', normalized=True' if self._normalized else ''
         return (f'GhostPenalty({self._trace!r}, '
-                f'penalty={self._penalty}{faces})')
+                f'penalty={self._penalty}{faces}{normalized})')
 
 
 class VolumeGhostPenalty:

@@ -249,9 +249,9 @@ void assembly(py::module_& module)
              py::keep_alive<1, 5>());
 
     py::class_<SkeletonGhostPenalty2d>(module, "SkeletonGhostPenalty2d")
-        .def(py::init<const Trace2d&, double, int>(), py::arg("trace"),
+        .def(py::init<const Trace2d&, double, int, bool>(), py::arg("trace"),
              py::arg("penalty"), py::arg("scaling") = 0,
-             py::keep_alive<1, 2>());
+             py::arg("normalized") = false, py::keep_alive<1, 2>());
 
     py::class_<SkeletonMixedGhostPenalty2d>(module,
                                             "SkeletonMixedGhostPenalty2d")
@@ -587,9 +587,9 @@ void assembly(py::module_& module)
              py::keep_alive<1, 5>());
 
     py::class_<THBSkeletonGhostPenalty2d>(module, "THBSkeletonGhostPenalty2d")
-        .def(py::init<const THBTrace2d&, double, int>(), py::arg("trace"),
-             py::arg("penalty"), py::arg("scaling") = 0,
-             py::keep_alive<1, 2>());
+        .def(py::init<const THBTrace2d&, double, int, bool>(),
+             py::arg("trace"), py::arg("penalty"), py::arg("scaling") = 0,
+             py::arg("normalized") = false, py::keep_alive<1, 2>());
 
     py::class_<THBSkeletonMixedGhostPenalty2d>(module,
                                             "THBSkeletonMixedGhostPenalty2d")

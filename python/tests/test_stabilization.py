@@ -159,6 +159,54 @@ def test_ghost_penalties_of_a_fluid_take_the_signs_of_its_blocks():
 
 
 @pytest.mark.petsc
+def test_normalized_ghost_penalty_is_the_volume_one_on_equal_cells():
+    """Normalized, the ghost penalty divides its penalty on each face by
+    (p!)^2 (2p + 1), with p the degree of the field across it, so that on
+    equal cells of maximal continuity it is the volume ghost penalty of
+    half the penalty. On a divergence-conforming velocity, each component
+    is a degree higher across the faces normal to it than across the
+    others, which the normalization follows face by face."""
+    patch = iguana.create_rectangle(lengths=(3., 2.), elements=(6, 4))
+    cell_types = [CellType.inside] * patch.grid.num_elements
+    element = StokesElement(1.5)
+    space = MixedFunctionSpace.divergence_conforming(patch)
+
+    quadrature = QuadratureDomain(patch)
+    quadrature.fill_gauss_legendre(CellType.inside, 4)
+    sides = QuadratureBoundary(patch, SurrogateBoundary(patch, cell_types), 4)
+    condition = NitscheCondition(element.u, sides,
+                                 lambda x: np.zeros((len(x), 2)),
+                                 40. * element.viscosity)
+
+    def operator(stabilizations):
+        problem = LinearProblem(element, space, quadrature,
+                                np.zeros((quadrature.num_points, 2)),
+                                conditions=[condition],
+                                stabilizations=stabilizations,
+                                pressure_reference=(1.4, .9),
+                                petsc_options_prefix='normalized_')
+        problem.solve()
+        size = problem.A.getSize()[0]
+
+        return problem.A.getValues(range(size), range(size))
+
+    # On every interior face, the cells all inside the rectangle
+    face = GhostPenalty(element.u, patch, cell_types, .3, faces='global',
+                        normalized=True)
+    volume = VolumeGhostPenalty(element.u, patch, cell_types, .15,
+                                faces='global')
+
+    assert face.normalized
+    assert repr(face).endswith(', normalized=True)')
+
+    plain = operator([])
+    by_face = operator([face]) - plain
+    by_volume = operator([volume]) - plain
+
+    assert np.abs(by_face - by_volume).max() < 1e-12 * np.abs(by_face).max()
+
+
+@pytest.mark.petsc
 def test_mixed_ghost_penalty_keeps_the_velocity_divergence_free():
     """Around the circle, an obstacle in a channel, on the
     divergence-conforming space that keeps every function, the mixed ghost

@@ -46,15 +46,25 @@ public:
      * @brief Constructs the penalty on a trace
      *
      *     β h^(2p − 1 + s)
+     *     β h^(2p − 1 + s) / ((p!)² (2p + 1)),    normalized
      *
      * @details The penalty on a face, with h the mean size of its two
-     *          cells, p the degree of the field across it and s the scaling
+     *          cells, p the degree of the field across it and s the
+     *          scaling. Normalized, the term on a face is the squared
+     *          difference over a cell of size h between the polynomial of
+     *          the cell and that of its neighbour extended into it,
+     *          [[∂ₙᵖ u]] xᵖ / p!, scaled by h^(−2 + s), so that it is
+     *          VolumeGhostPenalty with half the penalty on equal cells of
+     *          maximal continuity, whatever the degree of the field across
+     *          each face
      *
      * @param trace Trace whose jumps are penalized
      * @param penalty Penalty β, of the sign of the block of the field of
      *        @p trace
      * @param scaling Extra powers s of the size of the cells, two for the
      *        pressure of StokesStabilizedElement
+     * @param normalized Whether to divide the penalty by (p!)² (2p + 1),
+     *        with p the degree of the field across each face
      *
      * @throws std::invalid_argument If the penalty is zero, or if the
      *         scaling is negative
@@ -64,7 +74,7 @@ public:
      *      outlives the penalty, which keeps a reference to it
      */
     SkeletonGhostPenalty(const Trace<Basis, n>& trace, Scalar penalty,
-                         int scaling = 0);
+                         int scaling = 0, bool normalized = false);
 
     /// @brief Penalty β
     constexpr Scalar penalty() const noexcept
@@ -73,6 +83,10 @@ public:
     /// @brief Extra powers s of the size of the cells
     constexpr int scaling() const noexcept
     { return scaling_; }
+
+    /// @brief Whether the penalty is divided by (p!)² (2p + 1)
+    constexpr bool normalized() const noexcept
+    { return normalized_; }
 
     /// @brief Optional values the penalty reads from ElementValues
     ValueFlags flags() const noexcept
@@ -143,6 +157,9 @@ private:
 
     /// @brief Extra powers s of the size of the cells
     int scaling_;
+
+    /// @brief Whether the penalty is divided by (p!)² (2p + 1)
+    bool normalized_;
 };
 
 } // namespace iguana
