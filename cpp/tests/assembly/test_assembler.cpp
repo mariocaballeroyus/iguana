@@ -1102,7 +1102,8 @@ TEST_CASE("Cell weights weight the test functions of each cell",
 }
 
 TEST_CASE("The pattern pairs the degrees of freedom of each element, and of "
-          "the two cells of each face when coupled", "[assembler]")
+          "the two cells of each face when coupled, and keeps them when an "
+          "assembly adds zeros", "[assembler]")
 {
     const iguana::Patch<Basis, 2> patch = rectangle(uneven());
 
@@ -1116,6 +1117,31 @@ TEST_CASE("The pattern pairs the degrees of freedom of each element, and of "
     const iguana::FunctionSpace<Basis> scalar(uneven(), classification);
     const iguana::MixedFunctionSpace<Basis> space({vector, scalar});
     const int num_dofs = space.num_dofs();
+
+    // A Stokes element on them, whose pressure block adds zeros
+    const iguana::StokesElement<Basis, 2> element(1.);
+    const iguana::QuadratureDomain<double, 2> quadrature =
+        inside_quadrature(uneven(), classification);
+    const Eigen::MatrixXd source =
+        Eigen::MatrixXd::Zero(quadrature.num_points(), 2);
+    const Coefficients zero(Eigen::VectorXd::Zero(num_dofs));
+
+    // The entries the stiffness stores, its explicit zeros included
+    const auto stored = [num_dofs](const auto& assembler) {
+        const Eigen::SparseMatrix<double, Eigen::RowMajor> stiffness =
+            stiffness_of(assembler);
+        Eigen::MatrixX<bool> pattern =
+            Eigen::MatrixX<bool>::Constant(num_dofs, num_dofs, false);
+
+        for (int row = 0; row < num_dofs; ++row) {
+            for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator
+                     entry(stiffness, row);
+                 entry; ++entry)
+                pattern(entry.row(), entry.col()) = true;
+        }
+
+        return pattern;
+    };
 
     for (const bool couple_faces : {false, true}) {
         // Every pair on a cell and, with the faces coupled, on the cell and
@@ -1153,22 +1179,15 @@ TEST_CASE("The pattern pairs the degrees of freedom of each element, and of "
             }
         }
 
-        // The explicit zeros of the stiffness before any assembly
-        const iguana::Assembler<Basis, 2> assembler(space, patch,
-                                                    couple_faces);
-        const Eigen::SparseMatrix<double, Eigen::RowMajor> stiffness =
-            stiffness_of(assembler);
-        Eigen::MatrixX<bool> pattern =
-            Eigen::MatrixX<bool>::Constant(num_dofs, num_dofs, false);
+        // The explicit zeros of the stiffness before any assembly, which
+        // the zero entries of an assembly leave in place
+        iguana::Assembler<Basis, 2> assembler(space, patch, couple_faces);
 
-        for (int row = 0; row < num_dofs; ++row) {
-            for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator
-                     entry(stiffness, row);
-                 entry; ++entry)
-                pattern(entry.row(), entry.col()) = true;
-        }
+        REQUIRE(stored(assembler) == expected);
 
-        REQUIRE(pattern == expected);
+        assembler.assemble_tangent(element, quadrature, source, zero);
+
+        REQUIRE(stored(assembler) == expected);
     }
 }
 
