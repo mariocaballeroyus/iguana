@@ -5,7 +5,9 @@
 
 #include "skeleton_mixed_ghost_penalty.hpp"
 
+#include <concepts>
 #include <stdexcept>
+#include <vector>
 
 #include "iguana/basis/tensor_bspline.hpp"
 #include "iguana/basis/tensor_nurbs.hpp"
@@ -51,6 +53,21 @@ void divergence_and_pressure(
     pressure.middleRows(row, values.values(n).rows()) = values.values(n);
 }
 
+/// @brief Rows of the jumps at a face that are not zero, those of the
+///        functions they reach, the only ones the tangent couples
+template<std::floating_point T>
+std::vector<Eigen::Index> reached_rows(const Eigen::MatrixX<T>& jumps)
+{
+    std::vector<Eigen::Index> rows;
+
+    for (Eigen::Index row = 0; row < jumps.rows(); ++row) {
+        if ((jumps.row(row).array() != 0).any())
+            rows.push_back(row);
+    }
+
+    return rows;
+}
+
 } // namespace
 
 template<typename Basis, std::size_t n>
@@ -90,11 +107,25 @@ void SkeletonMixedGhostPenalty<Basis, n>::local_tangent(
     const Eigen::VectorX<Scalar> penalized =
         (penalty_ * weights.array() * sizes.pow(exponent)).matrix();
 
+    // The divergence reaches the rows of the velocity and the pressure its
+    // own, so the products run over those alone
+    const std::vector<Eigen::Index> velocity_rows = reached_rows(divergence);
+    const std::vector<Eigen::Index> pressure_rows = reached_rows(pressure);
+    const Eigen::MatrixX<Scalar> reached_divergence =
+        divergence(velocity_rows, Eigen::placeholders::all);
+    const Eigen::MatrixX<Scalar> reached_pressure =
+        pressure(pressure_rows, Eigen::placeholders::all);
+
     // K_ij = − β ( [[∂ₙᵏ div N_i]], h^(2k+1) [[∂ₙᵏ N_j]] )_F
     //        − β ( [[∂ₙᵏ N_i]], h^(2k+1) [[∂ₙᵏ div N_j]] )_F
     //      ≈ − Σ_q w_q β h_q^(2k+1) (D_iq P_jq + P_iq D_jq)
-    tangent = -divergence * penalized.asDiagonal() * pressure.transpose();
-    tangent -= pressure * penalized.asDiagonal() * divergence.transpose();
+    tangent.setZero(rows, rows);
+    tangent(velocity_rows, pressure_rows) -=
+        reached_divergence * penalized.asDiagonal()
+        * reached_pressure.transpose();
+    tangent(pressure_rows, velocity_rows) -=
+        reached_pressure * penalized.asDiagonal()
+        * reached_divergence.transpose();
 }
 
 template<typename Basis, std::size_t n>
