@@ -296,7 +296,8 @@ def test_invalid_ghost_penalties():
         LinearProblem(element, FunctionSpace(patch), quadrature, source,
                       stabilizations=[other], petsc_options_prefix='invalid_')
 
-    # The map of the patch must be affine, which the assembly checks
+    # The map of the patch must be affine, which the assembly of the
+    # stabilizations checks as the problem is built
     bent = patch.control_points.copy()
     bent[20, 1] += .1
     curved = iguana.PlanarPatch(cpp.PlanarPatch(
@@ -305,10 +306,7 @@ def test_invalid_ghost_penalties():
     curved_quadrature.fill_gauss_legendre(CellType.inside, 3)
     ghost = GhostPenalty(element.u, curved, cell_types, 1.)
 
-    problem = LinearProblem(element, FunctionSpace(curved), curved_quadrature,
-                            np.zeros(curved_quadrature.num_points),
-                            stabilizations=[ghost],
-                            petsc_options_prefix='invalid_')
-
     with pytest.raises(ValueError):
-        problem.solve()
+        LinearProblem(element, FunctionSpace(curved), curved_quadrature,
+                      np.zeros(curved_quadrature.num_points),
+                      stabilizations=[ghost], petsc_options_prefix='invalid_')
