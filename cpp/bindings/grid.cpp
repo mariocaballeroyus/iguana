@@ -73,8 +73,8 @@ Eigen::VectorXi levels(const HierarchicalGrid<double, d>& grid)
 {
     Eigen::VectorXi result(grid.num_elements());
 
-    for (const HierarchicalGridIterator<double, d>& element : grid)
-        result(element.index()) = element.level();
+    for (int element = 0; element < grid.num_elements(); ++element)
+        result(element) = grid.level_of(element);
 
     return result;
 }
@@ -86,10 +86,13 @@ Eigen::MatrixXd bounds(const HierarchicalGrid<double, d>& grid)
 {
     Eigen::MatrixXd result(grid.num_elements(), 2 * d);
 
-    for (const HierarchicalGridIterator<double, d>& element : grid) {
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
+
         for (std::size_t direction = 0; direction < d; ++direction) {
-            result(element.index(), direction) = element.start()[direction];
-            result(element.index(), d + direction) = element.end()[direction];
+            result(element, direction) = start[direction];
+            result(element, d + direction) = end[direction];
         }
     }
 

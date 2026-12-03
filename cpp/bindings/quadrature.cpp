@@ -109,14 +109,15 @@ void walk_held_elements(
         held[element] = position;
     }
 
-    for (const HierarchicalGridIterator<double, d>& element : grid) {
-        const int position = held[element.index()];
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        const int position = held[element];
 
         if (position < 0)
             continue;
 
         // The element of the patch holding it, with the first direction
         // running fastest
+        const std::array<double, d> start = grid.element_start(element);
         std::array<int, d> first_active{};
         int coarse_element = 0;
         int stride = 1;
@@ -124,7 +125,7 @@ void walk_held_elements(
         for (std::size_t direction = 0; direction < d; ++direction) {
             const KnotVector<double>& knots = basis.grid().knots(direction);
             const int axis_element =
-                element_holding(knots, element.start()[direction]);
+                element_holding(knots, start[direction]);
 
             first_active[direction] =
                 knots.element_span(axis_element) - knots.degree();
