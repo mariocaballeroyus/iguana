@@ -1356,12 +1356,16 @@ void Assembler<Basis, n>::create_system(const std::vector<PetscInt>& offsets,
                                              columns.data(), nullptr));
 
     // The mass shares the pattern, and both read local matrices by columns,
-    // as Eigen stores them, and refuse entries outside the pattern
+    // as Eigen stores them, and refuse entries outside the pattern. They
+    // skip the zero entries, such as the blocks of the fields a term does
+    // not couple, whose places the explicit zeros of the pattern keep
     check_petsc(MatDuplicate(tangent_, MAT_SHARE_NONZERO_PATTERN, &mass_));
 
     for (Mat matrix : {tangent_, mass_}) {
         check_petsc(MatSetOption(matrix, MAT_ROW_ORIENTED, PETSC_FALSE));
         check_petsc(MatSetOption(matrix, MAT_NEW_NONZERO_ALLOCATION_ERR,
+                                 PETSC_TRUE));
+        check_petsc(MatSetOption(matrix, MAT_IGNORE_ZERO_ENTRIES,
                                  PETSC_TRUE));
     }
 
