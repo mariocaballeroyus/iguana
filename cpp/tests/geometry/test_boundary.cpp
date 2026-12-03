@@ -116,23 +116,24 @@ double radial_error(const Boundary<double, n>& boundary, int face)
     PointMatrix<double, n> normals;
     double error = 0.;
 
-    for (const auto& element : basis.grid()) {
+    const iguana::TensorGrid<double, d>& grid = basis.grid();
+
+    for (int element = 0; element < grid.num_elements(); ++element) {
         // Points at a different fraction of the element in each direction
         const std::array fractions{.2, .5, .8};
         Eigen::MatrixXd points(fractions.size(), d);
 
         for (std::size_t direction = 0; direction < d; ++direction) {
-            const double start = element.start()[direction];
-            const double width = element.end()[direction] - start;
+            const double start = grid.element_start(element)[direction];
+            const double width = grid.element_end(element)[direction] - start;
 
             for (std::size_t point = 0; point < fractions.size(); ++point)
                 points(point, direction) =
                     start + fractions[(point + direction) % 3] * width;
         }
 
-        basis.active_on_element(element.index(), actives);
-        basis.grad_on_element(element.first_active(), points, values,
-                              gradients);
+        basis.active_on_element(element, actives);
+        basis.grad_on_element(element, points, values, gradients);
         patch.position_on_element(actives, values, positions);
         boundary.normal_on_element(face, actives, gradients, normals);
 

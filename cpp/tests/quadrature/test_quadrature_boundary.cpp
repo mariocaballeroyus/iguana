@@ -24,7 +24,6 @@ using iguana::KnotVector;
 using iguana::PointMatrix;
 using iguana::TensorBSpline;
 using iguana::TensorGrid;
-using iguana::TensorGridIterator;
 using iguana::TensorNURBS;
 
 using iguana::CellType;
@@ -176,9 +175,10 @@ TEST_CASE("Points are grouped by the elements holding a piece",
     std::vector<std::array<double, 2>> starts(num_elements);
     std::vector<std::array<double, 2>> ends(num_elements);
 
-    for (const TensorGridIterator<double, 2>& element : grid) {
-        starts[static_cast<std::size_t>(element.index())] = element.start();
-        ends[static_cast<std::size_t>(element.index())] = element.end();
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        const std::size_t index = static_cast<std::size_t>(element);
+        starts[index] = grid.element_start(element);
+        ends[index] = grid.element_end(element);
     }
 
     REQUIRE(held.size() == 8);
@@ -301,9 +301,10 @@ TEST_CASE("A surrogate boundary carries a rule on each face of its cells",
     std::vector<std::array<double, 2>> starts(12);
     std::vector<std::array<double, 2>> ends(12);
 
-    for (const TensorGridIterator<double, 2>& element : grid) {
-        starts[static_cast<std::size_t>(element.index())] = element.start();
-        ends[static_cast<std::size_t>(element.index())] = element.end();
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        const std::size_t index = static_cast<std::size_t>(element);
+        starts[index] = grid.element_start(element);
+        ends[index] = grid.element_end(element);
     }
 
     // Every point lies on the element holding it, the weights of each face

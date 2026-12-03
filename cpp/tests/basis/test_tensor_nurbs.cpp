@@ -68,15 +68,15 @@ std::array<Basis, 3> test_bases()
 /// @brief Points inside an element, at a different fraction of it in each
 ///        direction
 template<std::size_t d>
-Eigen::MatrixXd points_on(
-    const iguana::TensorGridIterator<double, d>& element)
+Eigen::MatrixXd points_on(const iguana::TensorGrid<double, d>& grid,
+                          int element)
 {
     const std::array fractions{.2, .5, .8};
     Eigen::MatrixXd points(fractions.size(), d);
 
     for (std::size_t direction = 0; direction < d; ++direction) {
-        const double start = element.start()[direction];
-        const double width = element.end()[direction] - start;
+        const double start = grid.element_start(element)[direction];
+        const double width = grid.element_end(element)[direction] - start;
 
         for (std::size_t point = 0; point < fractions.size(); ++point)
             points(point, direction) =
@@ -109,12 +109,13 @@ TEST_CASE("NURBS basis is non-negative and partitions unity",
         std::visit([&values](const auto& basis) {
             INFO("dimension " << basis.dimension);
 
-            for (const auto& element : basis.grid()) {
-                INFO("element " << element.index());
-                const Eigen::MatrixXd points = points_on(element);
+            const auto& grid = basis.grid();
 
-                basis.eval_on_element(element.first_active(), points,
-                                      values);
+            for (int element = 0; element < grid.num_elements(); ++element) {
+                INFO("element " << element);
+                const Eigen::MatrixXd points = points_on(grid, element);
+
+                basis.eval_on_element(element, points, values);
 
                 REQUIRE(values.rows() == basis.num_active());
                 REQUIRE(values.cols() == points.rows());
@@ -160,15 +161,16 @@ TEST_CASE("NURBS derivatives match finite differences", "[tensor_nurbs]")
             std::array<Eigen::MatrixXd, d> gradients_below;
             std::array<Eigen::MatrixXd, num_pairs> hessians;
 
-            for (const auto& element : basis.grid()) {
-                INFO("element " << element.index());
-                const std::array<int, d>& first = element.first_active();
-                const Eigen::MatrixXd points = points_on(element);
+            const auto& grid = basis.grid();
+
+            for (int element = 0; element < grid.num_elements(); ++element) {
+                INFO("element " << element);
+                const Eigen::MatrixXd points = points_on(grid, element);
 
                 // Each method fills the lower orders as the others do
-                basis.hess_on_element(first, points, values, gradients,
+                basis.hess_on_element(element, points, values, gradients,
                                       hessians);
-                basis.grad_on_element(first, points, reference,
+                basis.grad_on_element(element, points, reference,
                                       reference_gradients);
 
                 REQUIRE(values.isApprox(reference, 1e-14));
@@ -177,7 +179,7 @@ TEST_CASE("NURBS derivatives match finite differences", "[tensor_nurbs]")
                     REQUIRE(gradients[direction].isApprox(
                         reference_gradients[direction], 1e-14));
 
-                basis.eval_on_element(first, points, reference);
+                basis.eval_on_element(element, points, reference);
 
                 REQUIRE(values.isApprox(reference, 1e-14));
 
@@ -186,10 +188,10 @@ TEST_CASE("NURBS derivatives match finite differences", "[tensor_nurbs]")
                     Eigen::MatrixXd shifted = points;
 
                     shifted.col(direction).array() += step;
-                    basis.grad_on_element(first, shifted, above,
+                    basis.grad_on_element(element, shifted, above,
                                           gradients_above);
                     shifted.col(direction).array() -= 2. * step;
-                    basis.grad_on_element(first, shifted, below,
+                    basis.grad_on_element(element, shifted, below,
                                           gradients_below);
 
                     REQUIRE(matches_difference(gradients[direction], above,

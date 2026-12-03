@@ -95,10 +95,12 @@ TEST_CASE("The filled cells integrate the polynomials of the rule exactly",
     const Eigen::VectorXd& weights = quadrature.weights();
     int held = 0;
 
-    for (const auto& element : grid) {
-        if (classification.cell_type(element.index()) != CellType::inside)
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        if (classification.cell_type(element) != CellType::inside)
             continue;
 
+        const std::array<double, 3> start = grid.element_start(element);
+        const std::array<double, 3> end = grid.element_end(element);
         const int first = quadrature.offsets()(held);
         const int last = quadrature.offsets()(held + 1);
         ++held;
@@ -120,9 +122,8 @@ TEST_CASE("The filled cells integrate the polynomials of the rule exactly",
                          ++direction) {
                         const int power = degrees[direction] + 1;
 
-                        exact *= (std::pow(element.end()[direction], power)
-                                  - std::pow(element.start()[direction],
-                                             power))
+                        exact *= (std::pow(end[direction], power)
+                                  - std::pow(start[direction], power))
                                  / power;
                     }
 

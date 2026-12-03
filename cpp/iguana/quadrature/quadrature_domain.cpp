@@ -5,6 +5,7 @@
 
 #include "quadrature_domain.hpp"
 
+#include <array>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -104,20 +105,21 @@ void QuadratureDomain<T, d>::fill(
     // Position of the current cell among the new ones
     int cell = 0;
 
-    for (const auto& element : grid) {
-        if (classification.cell_type(element.index()) != cell_type)
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        if (classification.cell_type(element) != cell_type)
             continue;
 
         // Filled on the reference cell, then mapped onto the cell in place
-        rule.fill_to_reference_space(element.start(), element.end(),
-                                     cell_points[cell], cell_weights[cell]);
-        BoxRule<T, d>::map_to_parameter_space(element.start(), element.end(),
-                                              cell_points[cell],
+        const std::array<T, d> start = grid.element_start(element);
+        const std::array<T, d> end = grid.element_end(element);
+        rule.fill_to_reference_space(start, end, cell_points[cell],
+                                     cell_weights[cell]);
+        BoxRule<T, d>::map_to_parameter_space(start, end, cell_points[cell],
                                               cell_weights[cell]);
 
         const int position = num_held + cell;
 
-        elements(position) = element.index();
+        elements(position) = element;
         offsets(position + 1) =
             offsets(position) + static_cast<int>(cell_weights[cell].size());
         ++cell;

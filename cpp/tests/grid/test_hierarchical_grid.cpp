@@ -56,33 +56,30 @@ TEST_CASE("Refined elements tile the parametric domain", "[grid]")
     int level = 0;
     int position = 0;
 
-    for (const auto& element : grid) {
-        REQUIRE(element.index() == static_cast<int>(boxes.size()));
-        REQUIRE(element.level() >= level);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        // Numbered level by level
+        const int element_level = grid.level_of(element);
 
-        if (element.level() > level) {
-            level = element.level();
+        REQUIRE(element_level >= level);
+
+        if (element_level > level) {
+            level = element_level;
             position = 0;
         }
 
-        // The element of the level grid it stands for, whose walk is the
+        // The element of the level grid it stands for, whose bounds are the
         // reference
         const int active = grid.active_elements(level)[position];
         ++position;
 
-        for (const auto& reference : grid.level(level)) {
-            if (reference.index() != active)
-                continue;
+        const std::array<double, 2> start = grid.element_start(element);
+        const std::array<double, 2> end = grid.element_end(element);
 
-            REQUIRE(element.first_active() == reference.first_active());
-            REQUIRE(element.start() == reference.start());
-            REQUIRE(element.end() == reference.end());
-        }
+        REQUIRE(start == grid.level(level).element_start(active));
+        REQUIRE(end == grid.level(level).element_end(active));
 
-        boxes.push_back({element.start(), element.end()});
+        boxes.push_back({start, end});
     }
-
-    REQUIRE(static_cast<int>(boxes.size()) == grid.num_elements());
 
     // Pairwise disjoint boxes whose areas add up to that of the parametric
     // domain
@@ -125,31 +122,37 @@ TEST_CASE("Active elements are found by index, by point and by the cells "
     REQUIRE(grid.offset(2) == 4 + 6);
     REQUIRE(grid.offset(3) == grid.num_elements());
 
-    // The index queries agree with the walk, and the bounds with the level
-    // grids
-    for (const auto& element : grid) {
-        REQUIRE(grid.level_of(element.index()) == element.level());
-        REQUIRE(grid.level_index(element.index())
-                == grid.active_elements(element.level())
-                       [element.index() - grid.offset(element.level())]);
-        REQUIRE(grid.element_start(element.index()) == element.start());
-        REQUIRE(grid.element_end(element.index()) == element.end());
+    // The index queries follow the offsets of the levels and the positions
+    // of their active elements, and the bounds are those of the level grids
+    for (int level = 0; level < grid.num_levels(); ++level) {
+        const std::vector<int>& active = grid.active_elements(level);
+        const TensorGrid<double, 2>& level_grid = grid.level(level);
 
-        // The midpoint is held by the element, as is its start, on the
-        // knot lines
-        std::array<double, 2> middle{};
+        for (std::size_t position = 0; position < active.size(); ++position) {
+            const int element =
+                grid.offset(level) + static_cast<int>(position);
+            const int cell = active[position];
+            const std::array<double, 2> start = grid.element_start(element);
+            const std::array<double, 2> end = grid.element_end(element);
 
-        for (std::size_t direction = 0; direction < 2; ++direction)
-            middle[direction] =
-                (element.start()[direction] + element.end()[direction]) / 2;
+            REQUIRE(grid.level_of(element) == level);
+            REQUIRE(grid.level_index(element) == cell);
+            REQUIRE(start == level_grid.element_start(cell));
+            REQUIRE(end == level_grid.element_end(cell));
 
-        REQUIRE(element_holding(grid, middle) == element.index());
-        REQUIRE(element_holding(grid, element.start()) == element.index());
+            // The midpoint is held by the element, as is its start, on the
+            // knot lines
+            std::array<double, 2> middle{};
 
-        // An active element covers itself on its level
-        REQUIRE(element_covering(grid, element.level(),
-                                 grid.level_index(element.index()))
-                == element.index());
+            for (std::size_t direction = 0; direction < 2; ++direction)
+                middle[direction] = (start[direction] + end[direction]) / 2;
+
+            REQUIRE(element_holding(grid, middle) == element);
+            REQUIRE(element_holding(grid, start) == element);
+
+            // An active element covers itself on its level
+            REQUIRE(element_covering(grid, level, cell) == element);
+        }
     }
 
     // Each cell of the finest level is covered by the active element that
