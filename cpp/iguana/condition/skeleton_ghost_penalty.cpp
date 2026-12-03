@@ -5,8 +5,10 @@
 
 #include "skeleton_ghost_penalty.hpp"
 
+#include <concepts>
 #include <cstddef>
 #include <stdexcept>
+#include <vector>
 
 #include "iguana/basis/tensor_bspline.hpp"
 #include "iguana/basis/tensor_nurbs.hpp"
@@ -14,6 +16,26 @@
 
 namespace iguana
 {
+
+namespace
+{
+
+/// @brief Rows of the jumps at a face that are not zero, those of the
+///        functions they reach, the only ones the tangent couples
+template<std::floating_point T>
+std::vector<Eigen::Index> reached_rows(const Eigen::MatrixX<T>& jumps)
+{
+    std::vector<Eigen::Index> rows;
+
+    for (Eigen::Index row = 0; row < jumps.rows(); ++row) {
+        if ((jumps.row(row).array() != 0).any())
+            rows.push_back(row);
+    }
+
+    return rows;
+}
+
+} // namespace
 
 template<typename Basis, std::size_t n>
 SkeletonGhostPenalty<Basis, n>::SkeletonGhostPenalty(
@@ -51,9 +73,17 @@ void SkeletonGhostPenalty<Basis, n>::local_tangent(
     const Eigen::VectorX<Scalar> penalized =
         (penalty_ * weights.array() * sizes.pow(exponent)).matrix();
 
+    // The trace reaches the rows of its field alone, so the product runs
+    // over those
+    const std::vector<Eigen::Index> rows = reached_rows(jumps);
+    const Eigen::MatrixX<Scalar> reached =
+        jumps(rows, Eigen::placeholders::all);
+
     // K_ij = β ( [[∂ₙᵖ T(N_i)]], h^(2p−1+s) [[∂ₙᵖ T(N_j)]] )_Γ
     //      ≈ Σ_q w_q β h_q^(2p−1+s) J_iq J_jq
-    tangent = jumps * penalized.asDiagonal() * jumps.transpose();
+    tangent.setZero(jumps.rows(), jumps.rows());
+    tangent(rows, rows) =
+        reached * penalized.asDiagonal() * reached.transpose();
 }
 
 template<typename Basis, std::size_t n>
