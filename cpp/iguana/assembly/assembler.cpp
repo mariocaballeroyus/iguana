@@ -1075,6 +1075,18 @@ void visit_ghost_patches(
 }
 
 /**
+ * @brief Whether every coefficient is zero, as when a linear problem
+ *        assembles its load
+ */
+bool all_zero(Vec coefficients)
+{
+    PetscReal largest = 0;
+    check_petsc(VecNorm(coefficients, NORM_INFINITY, &largest));
+
+    return largest == 0;
+}
+
+/**
  * @brief Read access to the entries of a PETSc vector for the length of a
  *        pass, given back even when the pass throws
  */
@@ -1650,6 +1662,11 @@ void Assembler<Basis, n>::assemble_residual(
     const Basis& basis = ghost_basis(couple_faces_, patch_, space_, penalty);
     check_coefficients(coefficients);
 
+    // The residual is the tangent times the coefficients, so it vanishes at
+    // zero coefficients, where a linear problem assembles its load
+    if (all_zero(coefficients))
+        return;
+
     const Entries entries(coefficients);
     Eigen::VectorX<Scalar> face_coefficients;
     Eigen::VectorX<Scalar> local;
@@ -1713,6 +1730,11 @@ void Assembler<Basis, n>::assemble_residual(
 {
     const Basis& pressure = mixed_ghost_basis(couple_faces_, patch_, space_);
     check_coefficients(coefficients);
+
+    // The residual is the tangent times the coefficients, so it vanishes at
+    // zero coefficients, where a linear problem assembles its load
+    if (all_zero(coefficients))
+        return;
 
     const Entries entries(coefficients);
     Eigen::VectorX<Scalar> face_coefficients;
@@ -1782,6 +1804,11 @@ void Assembler<Basis, n>::assemble_residual(
 {
     check_volume_ghost(couple_faces_, space_, penalty);
     check_coefficients(coefficients);
+
+    // The residual is the tangent times the coefficients, so it vanishes at
+    // zero coefficients, where a linear problem assembles its load
+    if (all_zero(coefficients))
+        return;
 
     const Entries entries(coefficients);
     Eigen::VectorX<Scalar> face_coefficients;
