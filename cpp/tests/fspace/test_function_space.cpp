@@ -82,19 +82,19 @@ Eigen::VectorXd integrals(const Space& space,
     Eigen::MatrixXd values;
     int held = 0;
 
-    for (const auto& element : basis.grid()) {
-        if (classification.cell_type(element.index()) != CellType::inside)
+    for (int element = 0; element < basis.grid().num_elements(); ++element) {
+        if (classification.cell_type(element) != CellType::inside)
             continue;
 
         const int first = quadrature.offsets()(held);
         const int count = quadrature.offsets()(held + 1) - first;
         ++held;
 
-        basis.eval_on_element(element.first_active(),
+        basis.eval_on_element(element,
                               quadrature.points().middleRows(first, count),
                               values);
 
-        result(space.dof_map().dofs_on_element(element.index())) +=
+        result(space.dof_map().dofs_on_element(element)) +=
             values * quadrature.weights().segment(first, count);
     }
 
