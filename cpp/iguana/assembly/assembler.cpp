@@ -1393,6 +1393,7 @@ Assembler<Basis, n>::~Assembler()
     static_cast<void>(MatDestroy(&mass_));
     static_cast<void>(MatDestroy(&tangent_));
     static_cast<void>(VecDestroy(&residual_));
+    static_cast<void>(MatDestroy(&kept_));
 }
 
 template<typename Basis, std::size_t n>
@@ -2350,6 +2351,35 @@ void Assembler<Basis, n>::clear()
     check_petsc(MatZeroEntries(tangent_));
     check_petsc(MatZeroEntries(mass_));
     check_petsc(VecZeroEntries(residual_));
+}
+
+template<typename Basis, std::size_t n>
+void Assembler<Basis, n>::keep_tangent()
+{
+    // With the pattern of the tangent, so that it starts the next ones
+    check_petsc(MatDestroy(&kept_));
+    check_petsc(MatDuplicate(tangent_, MAT_COPY_VALUES, &kept_));
+}
+
+template<typename Basis, std::size_t n>
+void Assembler<Basis, n>::start_tangent()
+{
+    if (kept_ == nullptr)
+        check_petsc(MatZeroEntries(tangent_));
+    else
+        check_petsc(MatCopy(kept_, tangent_, SAME_NONZERO_PATTERN));
+}
+
+template<typename Basis, std::size_t n>
+void Assembler<Basis, n>::start_residual(Vec coefficients)
+{
+    check_coefficients(coefficients);
+
+    // R_i = Σ_j K_ij c_j over the kept terms
+    if (kept_ == nullptr)
+        check_petsc(VecZeroEntries(residual_));
+    else
+        check_petsc(MatMult(kept_, coefficients, residual_));
 }
 
 template class Assembler<TensorBSpline<double, 2>, 2>;
