@@ -5,10 +5,8 @@ add_library(iguana
     basis/tensor_nurbs.cpp
     basis/thb_spline.cpp
     grid/hierarchical_grid.cpp
-    grid/hierarchical_grid_iterator.cpp
     grid/knot_vector.cpp
     grid/tensor_grid.cpp
-    grid/tensor_grid_iterator.cpp
     embedding/cell_classification.cpp
     embedding/embedded_boundary.cpp
     embedding/face_selection.cpp

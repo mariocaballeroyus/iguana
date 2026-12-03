@@ -9,11 +9,9 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
-#include <iterator>
 #include <vector>
 
 #include "iguana/grid/knot_vector.hpp"
-#include "iguana/grid/tensor_grid_iterator.hpp"
 
 namespace iguana
 {
@@ -129,13 +127,6 @@ public:
      * unclamped knot vector none
      */
     std::array<std::vector<T>, d> lines() const;
-
-    /// @brief Iterator at the first element
-    TensorGridIterator<T, d> begin() const noexcept;
-
-    /// @brief Sentinel past the last element
-    constexpr std::default_sentinel_t end() const noexcept
-    { return std::default_sentinel; }
 
     /// @brief Whether two grids have the same knot vectors
     bool operator==(const TensorGrid& other) const = default;

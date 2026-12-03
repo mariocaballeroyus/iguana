@@ -103,13 +103,6 @@ std::array<T, d> HierarchicalGrid<T, d>::element_end(int element) const
 }
 
 template<std::floating_point T, std::size_t d>
-HierarchicalGridIterator<T, d>
-HierarchicalGrid<T, d>::begin() const noexcept
-{
-    return HierarchicalGridIterator<T, d>(*this);
-}
-
-template<std::floating_point T, std::size_t d>
 void HierarchicalGrid<T, d>::update()
 {
     offsets_.assign(1, 0);

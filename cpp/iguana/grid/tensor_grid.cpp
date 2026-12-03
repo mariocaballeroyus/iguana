@@ -120,12 +120,6 @@ std::array<std::vector<T>, d> TensorGrid<T, d>::lines() const
 }
 
 template<std::floating_point T, std::size_t d>
-TensorGridIterator<T, d> TensorGrid<T, d>::begin() const noexcept
-{
-    return TensorGridIterator<T, d>(*this);
-}
-
-template<std::floating_point T, std::size_t d>
 std::array<int, d> TensorGrid<T, d>::element_counts() const noexcept
 {
     std::array<int, d> counts{};
