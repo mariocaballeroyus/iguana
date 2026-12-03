@@ -290,6 +290,10 @@ void assembly(py::module_& module)
              py::keep_alive<1, 2>(), py::keep_alive<1, 3>(),
              py::keep_alive<1, 5>(), py::keep_alive<1, 6>())
         .def("clear", &Assembler2d::clear)
+        .def("keep_tangent", &Assembler2d::keep_tangent)
+        .def("start_tangent", &Assembler2d::start_tangent)
+        .def("start_residual", &Assembler2d::start_residual,
+             py::arg("coefficients"))
         .def_property_readonly("tangent", &Assembler2d::tangent)
         .def_property_readonly("mass", &Assembler2d::mass)
         .def_property_readonly("residual", &Assembler2d::residual);
@@ -626,6 +630,10 @@ void assembly(py::module_& module)
              py::keep_alive<1, 2>(), py::keep_alive<1, 3>(),
              py::keep_alive<1, 5>(), py::keep_alive<1, 6>())
         .def("clear", &THBAssembler2d::clear)
+        .def("keep_tangent", &THBAssembler2d::keep_tangent)
+        .def("start_tangent", &THBAssembler2d::start_tangent)
+        .def("start_residual", &THBAssembler2d::start_residual,
+             py::arg("coefficients"))
         .def_property_readonly("tangent", &THBAssembler2d::tangent)
         .def_property_readonly("mass", &THBAssembler2d::mass)
         .def_property_readonly("residual", &THBAssembler2d::residual);
