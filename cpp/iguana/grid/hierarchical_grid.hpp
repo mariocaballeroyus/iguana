@@ -9,11 +9,9 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
-#include <iterator>
 #include <span>
 #include <vector>
 
-#include "iguana/grid/hierarchical_grid_iterator.hpp"
 #include "iguana/grid/tensor_grid.hpp"
 
 namespace iguana
@@ -193,13 +191,6 @@ public:
      */
     constexpr std::array<T, d> face_end(int face) const noexcept
     { return faces_[static_cast<std::size_t>(face)].end; }
-
-    /// @brief Iterator at the first active element
-    HierarchicalGridIterator<T, d> begin() const noexcept;
-
-    /// @brief Sentinel past the last active element
-    constexpr std::default_sentinel_t end() const noexcept
-    { return std::default_sentinel; }
 
     /// @brief Whether two grids have the same levels and active elements
     bool operator==(const HierarchicalGrid& other) const = default;

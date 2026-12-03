@@ -5,7 +5,7 @@ add_executable(iguana_tests
     basis/test_thb_spline.cpp
     grid/test_hierarchical_grid.cpp
     grid/test_knot_vector.cpp
-    grid/test_tensor_grid_iterator.cpp
+    grid/test_tensor_grid.cpp
     embedding/facets/test_clipper.cpp
     embedding/facets/test_inside.cpp
     embedding/facets/test_slicer.cpp

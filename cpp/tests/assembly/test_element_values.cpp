@@ -141,18 +141,21 @@ void check_linear_field()
     for (std::size_t direction = 0; direction < d; ++direction)
         box *= sides[direction];
 
-    for (const auto& element : patch.basis().grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, d>& grid = patch.basis().grid();
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, d>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
-        element_values.reinit(element.index(), points);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
+
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, d>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        element_values.reinit(element, points);
 
         // The coefficients of b . x are b . x_A, paired with the rows by
         // the active functions of the element
-        patch.basis().active_on_element(element.index(), actives);
+        patch.basis().active_on_element(element, actives);
         const Eigen::VectorXd u =
             patch.coefficients()(actives, Eigen::placeholders::all) * b;
 
@@ -194,19 +197,22 @@ void check_sizes()
     Eigen::MatrixXd points;
     Eigen::VectorXd weights;
 
-    for (const auto& element : patch.basis().grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, d>& grid = patch.basis().grid();
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, d>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
-        element_values.reinit(element.index(), points);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
+
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, d>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        element_values.reinit(element, points);
 
         double volume = 1.;
 
         for (std::size_t direction = 0; direction < d; ++direction)
-            volume *= element.end()[direction] - element.start()[direction];
+            volume *= end[direction] - start[direction];
 
         const Eigen::VectorXd powers =
             element_values.sizes().array().pow(static_cast<double>(d));
@@ -296,15 +302,18 @@ void check_quadratic_field()
     Eigen::VectorXd weights;
     Eigen::VectorXi actives;
 
-    for (const auto& element : patch.basis().grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, d>& grid = patch.basis().grid();
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, d>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
-        element_values.reinit(element.index(), points);
-        patch.basis().active_on_element(element.index(), actives);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
+
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, d>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        element_values.reinit(element, points);
+        patch.basis().active_on_element(element, actives);
 
         const Eigen::VectorXd u = field(actives);
 
@@ -335,15 +344,18 @@ void check_coordinate_fields(const iguana::Patch<Basis, d>& patch)
     Eigen::VectorXd weights;
     Eigen::VectorXi actives;
 
-    for (const auto& element : patch.basis().grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, d>& grid = patch.basis().grid();
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, d>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
-        element_values.reinit(element.index(), points);
-        patch.basis().active_on_element(element.index(), actives);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
+
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, d>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        element_values.reinit(element, points);
+        patch.basis().active_on_element(element, actives);
 
         const Eigen::MatrixXd coordinates =
             patch.coefficients()(actives, Eigen::placeholders::all);
@@ -416,15 +428,19 @@ void check_elevated_basis()
     Eigen::VectorXi map_actives;
     iguana::PointMatrix<double, d> positions;
 
-    for (const auto& element : patch.basis().grid()) {
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, d>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
-        functions.reinit(element.index(), points);
-        map.reinit(element.index(), points);
-        basis.active_on_element(element.index(), actives);
-        patch.basis().active_on_element(element.index(), map_actives);
+    const iguana::TensorGrid<double, d>& grid = patch.basis().grid();
+
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
+
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, d>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        functions.reinit(element, points);
+        map.reinit(element, points);
+        basis.active_on_element(element, actives);
+        patch.basis().active_on_element(element, map_actives);
         patch.position_on_element(map_actives, map.values(), positions);
 
         const Eigen::MatrixXd& values = functions.values();
@@ -439,15 +455,16 @@ void check_elevated_basis()
     iguana::ElementValues<Basis, d> element_values(
         patch, basis, {.physical_hessians = true});
 
-    for (const auto& element : patch.basis().grid()) {
-        INFO("element " << element.index());
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, d>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
-        element_values.reinit(element.index(), points);
-        basis.active_on_element(element.index(), actives);
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, d>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        element_values.reinit(element, points);
+        basis.active_on_element(element, actives);
 
         const Eigen::MatrixXd u =
             coordinates(actives, Eigen::placeholders::all);
@@ -501,18 +518,21 @@ void check_several_bases()
     Eigen::MatrixXd points;
     Eigen::VectorXd weights;
 
-    for (const auto& element : patch.basis().grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, d>& grid = patch.basis().grid();
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, d>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, d> start = grid.element_start(element);
+        const std::array<double, d> end = grid.element_end(element);
 
-        both.reinit(element.index(), points);
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, d>::map_to_parameter_space(start, end, points,
+                                                           weights);
+
+        both.reinit(element, points);
 
         for (Values& values : alone)
-            values.reinit(element.index(), points);
+            values.reinit(element, points);
 
         REQUIRE(both.num_fields() == 2);
         REQUIRE(agree(both.measures(), alone[0].measures()));
@@ -739,14 +759,17 @@ TEST_CASE("Element values on a shell measure its area",
     Eigen::VectorXd weights;
     double area = 0.;
 
-    for (const auto& element : shell.basis().grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, 2>& grid = shell.basis().grid();
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, 2>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
-        element_values.reinit(element.index(), points);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, 2> start = grid.element_start(element);
+        const std::array<double, 2> end = grid.element_end(element);
+
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, 2>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        element_values.reinit(element, points);
 
         // The values keep the partition of unity at every point
         const Eigen::RowVectorXd sums =

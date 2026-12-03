@@ -9,7 +9,9 @@ matrices and vectors, each pass over its integrals in one compiled call,
 and solves the system with a PETSc solver set up from options, linear or
 nonlinear. Its data, the source, the values of its conditions and the
 previous solution of a transient problem, change in place between solves,
-where the form reads them, so that a time loop keeps one problem. A moving
+where the form reads them, so that a time loop keeps one problem. Its
+stabilizations, whose tangent no data changes, are assembled once, as the
+problem is built, and every later assembly starts from them. A moving
 boundary, which changes the cells, builds a problem per step instead:
 building or solving one frees the PETSc objects of those discarded, which
 keeps the memory of the loop bounded. It needs a build of iguana with PETSc.
@@ -138,8 +140,13 @@ class _Problem:
             else:
                 condition._add_to(self._form)
 
+        # The stabilizations are linear and read no data, so that their
+        # tangent, the same at every assembly, takes a form of its own,
+        # assembled once below
+        stabilization_form = patch._cpp_class('Form2d')()
+
         for stabilization in stabilizations:
-            stabilization._add_to(self._form)
+            stabilization._add_to(stabilization_form)
 
         # Terms across faces couple the cells on either side, and the
         # multipliers follow the degrees of freedom of the space, condition
@@ -176,6 +183,17 @@ class _Problem:
         # The fixed entries come first, before a pinned pressure
         self._num_fixed = (self._held[0].size
                            - (pressure_reference is not None))
+
+        # The tangent of the stabilizations at zero coefficients, which starts
+        # every assembly of the tangent, their residual being its product
+        # with the coefficients
+        self._stabilization_tangent = None
+
+        if stabilizations:
+            self._x.zeroEntries()
+            self._tangent.zeroEntries()
+            stabilization_form.assemble_tangent(self._assembler, self._x)
+            self._stabilization_tangent = self._tangent.duplicate(copy=True)
 
     @property
     def source(self) -> npt.NDArray[np.float64]:
@@ -366,8 +384,14 @@ class LinearProblem(_Problem):
                 positive or is given with a skeleton Nitsche condition
                 shifted with the equation, if a pressure reference is
                 given for an element without a pressure or is not a point of
-                the plane, or if the fixed entries are not a pair of indices
-                inside the system, each once, and one value each.
+                the plane, if the fixed entries are not a pair of indices
+                inside the system, each once, and one value each, or if a
+                `GhostPenalty` is given on a patch whose map is not affine,
+                or that repeats an interior knot, or a `MixedGhostPenalty`
+                on a patch whose map is not affine with a diagonal linear
+                part, or that repeats an interior knot, or on a space
+                without a field for each component of the velocity and one
+                for the pressure.
         """
         # Taken at rest, where its convection vanishes
         if isinstance(element, NavierStokesElement):
@@ -476,29 +500,26 @@ class LinearProblem(_Problem):
             imposing values through them are read from the conditions.
 
         Raises:
-            ValueError: If a `GhostPenalty` is given on a patch whose map is
-                not affine, or that repeats an interior knot, or if a
-                `MixedGhostPenalty` is given on a patch whose map is not
-                affine with a diagonal linear part, or that repeats an
-                interior knot, or on a space without a field for each
-                component of the velocity and one for the pressure.
             RuntimeError: If the linear solver does not converge.
         """
         # Before factorizing, so as not to hold the factors of a problem this
         # one replaced at the same time
         _free_discarded()
 
-        # Anew from the current data, each pass over every integral in one
-        # call. At zero coefficients the tangent is the stiffness K and the
-        # residual K 0 - F, so that its negative is the load
-        self._assembler.clear()
+        # Anew from the current data and the stabilizations, each pass over
+        # every integral in one call. At zero coefficients the tangent is the
+        # stiffness K and the residual K 0 - F, so that its negative is the
+        # load
         self._x.zeroEntries()
-        self._form.assemble_tangent(self._assembler, self._x)
-        self._form.assemble_residual(self._assembler, self._x)
+        _assemble_tangent(self._form, self._assembler,
+                          self._stabilization_tangent, self._x)
+        _assemble_residual(self._form, self._assembler,
+                           self._stabilization_tangent, self._x)
         self._residual.scale(-1.)
 
         # Backward Euler: (K + M / step) u = F + M u_p / step
         if self._step is not None:
+            self._mass.zeroEntries()
             self._form.assemble_mass(self._assembler)
             same = PETSc.Mat.Structure.SAME_NONZERO_PATTERN
             self._tangent.copy(self._A, same)
@@ -637,9 +658,14 @@ class NonlinearProblem(_Problem):
                 not one per cell, if a condition across faces is given
                 without them, if the time step is not positive, if a
                 pressure reference is given for an element without a
-                pressure or is not a point of the plane, or if the fixed
+                pressure or is not a point of the plane, if the fixed
                 entries are not a pair of indices inside the system, each
-                once, and one value each.
+                once, and one value each, or if a `GhostPenalty` is given on
+                a patch whose map is not affine, or that repeats an interior
+                knot, or a `MixedGhostPenalty` on a patch whose map is not
+                affine with a diagonal linear part, or that repeats an
+                interior knot, or on a space without a field for each
+                component of the velocity and one for the pressure.
         """
         conditions = list(conditions)
 
@@ -771,12 +797,6 @@ class NonlinearProblem(_Problem):
             there.
 
         Raises:
-            ValueError: If a `GhostPenalty` is given on a patch whose map is
-                not affine, or that repeats an interior knot, or if a
-                `MixedGhostPenalty` is given on a patch whose map is not
-                affine with a diagonal linear part, or that repeats an
-                interior knot, or on a space without a field for each
-                component of the velocity and one for the pressure.
             RuntimeError: If the nonlinear solver does not converge.
         """
         # Before factorizing, so as not to hold the factors of a problem this
@@ -1001,7 +1021,8 @@ def _nonlinear_solver(
 
     # What the assembly reads rather than the problem, which holds the solver:
     # a discarded problem then leaves at once, not when Python seeks cycles
-    assembly = (problem._form, problem._assembler, problem._held)
+    assembly = (problem._form, problem._assembler,
+                problem._stabilization_tangent, problem._held)
     solver.setFunction(_evaluate_residual, problem._b, args=assembly)
     solver.setJacobian(_evaluate_tangent, problem._tangent, args=assembly)
 
@@ -1012,20 +1033,55 @@ def _nonlinear_solver(
     return solver
 
 
+def _assemble_tangent(
+    form: _cpp.Form2d | _cpp.THBForm2d,
+    assembler: _cpp.Assembler2d,
+    stabilization_tangent: PETSc.Mat | None,
+    x: PETSc.Vec,
+) -> None:
+    """Assemble the tangent at coefficients into that of the assembler,
+    starting from the tangent of the stabilizations."""
+    tangent = assembler.tangent
+
+    if stabilization_tangent is None:
+        tangent.zeroEntries()
+    else:
+        same = PETSc.Mat.Structure.SAME_NONZERO_PATTERN
+        stabilization_tangent.copy(tangent, same)
+
+    form.assemble_tangent(assembler, x)
+
+
+def _assemble_residual(
+    form: _cpp.Form2d | _cpp.THBForm2d,
+    assembler: _cpp.Assembler2d,
+    stabilization_tangent: PETSc.Mat | None,
+    x: PETSc.Vec,
+) -> None:
+    """Assemble the residual at coefficients into that of the assembler,
+    with that of the stabilizations, their tangent times the
+    coefficients."""
+    residual = assembler.residual
+    residual.zeroEntries()
+    form.assemble_residual(assembler, x)
+
+    if stabilization_tangent is not None:
+        stabilization_tangent.multAdd(x, residual, residual)
+
+
 def _evaluate_residual(
     solver: PETSc.SNES,
     x: PETSc.Vec,
     residual: PETSc.Vec,
     form: _cpp.Form2d | _cpp.THBForm2d,
     assembler: _cpp.Assembler2d,
+    stabilization_tangent: PETSc.Mat | None,
     held: tuple[npt.NDArray[np.integer], npt.NDArray[np.float64]],
 ) -> None:
     """Assemble the residual at coefficients into the vector the solver
     gives, which its line search may change for one of its own."""
-    assembled = assembler.residual
-    assembled.zeroEntries()
-    form.assemble_residual(assembler, x)
-    assembled.copy(residual)
+    _assemble_residual(form, assembler, stabilization_tangent, x)
+    assembler.residual.copy(residual)
 
     # The equations of the held entries keep them at their values
     entries, values = held
@@ -1042,13 +1098,13 @@ def _evaluate_tangent(
     preconditioner: PETSc.Mat,
     form: _cpp.Form2d | _cpp.THBForm2d,
     assembler: _cpp.Assembler2d,
+    stabilization_tangent: PETSc.Mat | None,
     held: tuple[npt.NDArray[np.integer], npt.NDArray[np.float64]],
 ) -> None:
     """Assemble the tangent at coefficients, the matrix the solver was
     given."""
+    _assemble_tangent(form, assembler, stabilization_tangent, x)
     assembled = assembler.tangent
-    assembled.zeroEntries()
-    form.assemble_tangent(assembler, x)
 
     # Rows and columns rather than rows, whose structure PETSc would drop for
     # the next assembly

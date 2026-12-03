@@ -440,22 +440,23 @@ TEST_CASE("NURBS patch reproduces a half annulus exactly", "[patch]")
     std::array<Eigen::MatrixXd, 2> gradients;
     std::array<iguana::PointMatrix<double, 2>, 2> tangents;
 
-    for (const auto& element : basis.grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, 2>& grid = basis.grid();
+
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
         Eigen::MatrixXd points(2, 2);
 
         for (std::size_t dir = 0; dir < 2; ++dir) {
-            const double start = element.start()[dir];
-            const double width = element.end()[dir] - start;
+            const double start = grid.element_start(element)[dir];
+            const double width = grid.element_end(element)[dir] - start;
             const double shear = .1 * static_cast<double>(dir);
 
             points(0, dir) = start + (.25 + shear) * width;
             points(1, dir) = start + (.75 - shear) * width;
         }
 
-        basis.active_on_element(element.index(), actives);
-        basis.grad_on_element(element.first_active(), points, values,
-                              gradients);
+        basis.active_on_element(element, actives);
+        basis.grad_on_element(element, points, values, gradients);
         patch.position_on_element(actives, values, positions);
         patch.tangent_on_element(actives, gradients, tangents);
 
@@ -494,17 +495,19 @@ TEST_CASE("NURBS patch measures its area and maps gradients to physical "
     std::array<iguana::PointMatrix<double, 2>, 2> tangents;
     double area = 0.;
 
-    for (const auto& element : basis.grid()) {
-        INFO("element " << element.index());
+    const iguana::TensorGrid<double, 2>& grid = basis.grid();
 
-        rule.fill_to_reference_space(element.start(), element.end(), points,
-                                     weights);
-        iguana::BoxRule<double, 2>::map_to_parameter_space(
-            element.start(), element.end(), points, weights);
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, 2> start = grid.element_start(element);
+        const std::array<double, 2> end = grid.element_end(element);
 
-        basis.active_on_element(element.index(), actives);
-        basis.grad_on_element(element.first_active(), points, values,
-                              gradients);
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, 2>::map_to_parameter_space(start, end, points,
+                                                           weights);
+
+        basis.active_on_element(element, actives);
+        basis.grad_on_element(element, points, values, gradients);
         patch.tangent_on_element(actives, gradients, tangents);
         Patch<TensorNURBS<double, 2>, 2>::measure_on_element(tangents,
                                                              measures);

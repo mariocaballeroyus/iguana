@@ -1075,6 +1075,18 @@ void visit_ghost_patches(
 }
 
 /**
+ * @brief Whether every coefficient is zero, as when a linear problem
+ *        assembles its load
+ */
+bool all_zero(Vec coefficients)
+{
+    PetscReal largest = 0;
+    check_petsc(VecNorm(coefficients, NORM_INFINITY, &largest));
+
+    return largest == 0;
+}
+
+/**
  * @brief Read access to the entries of a PETSc vector for the length of a
  *        pass, given back even when the pass throws
  */
@@ -1356,12 +1368,16 @@ void Assembler<Basis, n>::create_system(const std::vector<PetscInt>& offsets,
                                              columns.data(), nullptr));
 
     // The mass shares the pattern, and both read local matrices by columns,
-    // as Eigen stores them, and refuse entries outside the pattern
+    // as Eigen stores them, and refuse entries outside the pattern. They
+    // skip the zero entries, such as the blocks of the fields a term does
+    // not couple, whose places the explicit zeros of the pattern keep
     check_petsc(MatDuplicate(tangent_, MAT_SHARE_NONZERO_PATTERN, &mass_));
 
     for (Mat matrix : {tangent_, mass_}) {
         check_petsc(MatSetOption(matrix, MAT_ROW_ORIENTED, PETSC_FALSE));
         check_petsc(MatSetOption(matrix, MAT_NEW_NONZERO_ALLOCATION_ERR,
+                                 PETSC_TRUE));
+        check_petsc(MatSetOption(matrix, MAT_IGNORE_ZERO_ENTRIES,
                                  PETSC_TRUE));
     }
 
@@ -1646,6 +1662,11 @@ void Assembler<Basis, n>::assemble_residual(
     const Basis& basis = ghost_basis(couple_faces_, patch_, space_, penalty);
     check_coefficients(coefficients);
 
+    // The residual is the tangent times the coefficients, so it vanishes at
+    // zero coefficients, where a linear problem assembles its load
+    if (all_zero(coefficients))
+        return;
+
     const Entries entries(coefficients);
     Eigen::VectorX<Scalar> face_coefficients;
     Eigen::VectorX<Scalar> local;
@@ -1709,6 +1730,11 @@ void Assembler<Basis, n>::assemble_residual(
 {
     const Basis& pressure = mixed_ghost_basis(couple_faces_, patch_, space_);
     check_coefficients(coefficients);
+
+    // The residual is the tangent times the coefficients, so it vanishes at
+    // zero coefficients, where a linear problem assembles its load
+    if (all_zero(coefficients))
+        return;
 
     const Entries entries(coefficients);
     Eigen::VectorX<Scalar> face_coefficients;
@@ -1778,6 +1804,11 @@ void Assembler<Basis, n>::assemble_residual(
 {
     check_volume_ghost(couple_faces_, space_, penalty);
     check_coefficients(coefficients);
+
+    // The residual is the tangent times the coefficients, so it vanishes at
+    // zero coefficients, where a linear problem assembles its load
+    if (all_zero(coefficients))
+        return;
 
     const Entries entries(coefficients);
     Eigen::VectorX<Scalar> face_coefficients;

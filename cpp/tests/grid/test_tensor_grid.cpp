@@ -17,7 +17,6 @@ namespace
 {
 
 using Catch::Matchers::WithinAbs;
-using iguana::BSpline;
 using iguana::KnotVector;
 using iguana::TensorGrid;
 
@@ -32,7 +31,7 @@ TensorGrid<double, 3> mixed()
 }
 
 /// @brief Element of each direction, split from the flat index: the
-///        reference the walk is checked against
+///        reference the grid is checked against
 template<std::size_t d>
 std::array<int, d> element_of(const TensorGrid<double, d>& grid,
                               int element)
@@ -50,43 +49,32 @@ std::array<int, d> element_of(const TensorGrid<double, d>& grid,
 
 } // namespace
 
-TEST_CASE("The walk reaches every element once, in order", "[grid]")
+TEST_CASE("The elements of a grid tile its parameter box", "[grid]")
 {
     const TensorGrid<double, 3> grid = mixed();
 
-    int visited = 0;
     double volume = 0.;
 
-    for (const auto& element : grid) {
-        REQUIRE(element.index() == visited);
-        ++visited;
-
-        // The walk advances the element of each direction, so it must
-        // agree with splitting the flat index anew
-        const std::array<int, 3> indices =
-            element_of(grid, element.index());
-
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        // The bounds of the element of each direction, split from the flat
+        // index with the first direction running fastest
+        const std::array<int, 3> indices = element_of(grid, element);
+        const std::array<double, 3> start = grid.element_start(element);
+        const std::array<double, 3> end = grid.element_end(element);
         double cell = 1.;
 
         for (std::size_t direction = 0; direction < 3; ++direction) {
             const KnotVector<double>& knots = grid.knots(direction);
 
-            // The first active function is that of a basis on the knots
-            REQUIRE(element.first_active()[direction]
-                    == BSpline<double>(knots).first_active(
-                           indices[direction]));
-            REQUIRE(element.start()[direction]
+            REQUIRE(start[direction]
                     == knots.element_start(indices[direction]));
-            REQUIRE(element.end()[direction]
-                    == knots.element_end(indices[direction]));
+            REQUIRE(end[direction] == knots.element_end(indices[direction]));
 
-            cell *= element.end()[direction] - element.start()[direction];
+            cell *= end[direction] - start[direction];
         }
 
         volume += cell;
     }
-
-    REQUIRE(visited == grid.num_elements());
 
     // The element boxes fill the parameter box
     double box = 1.;
@@ -96,17 +84,9 @@ TEST_CASE("The walk reaches every element once, in order", "[grid]")
                - grid.knots(direction).domain_start();
 
     REQUIRE_THAT(volume, WithinAbs(box, 1e-12));
-
-    // A second walk starts over
-    int again = 0;
-
-    for (const auto& element : grid)
-        REQUIRE(element.index() == again++);
-
-    REQUIRE(again == grid.num_elements());
 }
 
-TEST_CASE("The lines of a grid bound the elements of the walk", "[grid]")
+TEST_CASE("The lines of a grid bound its elements", "[grid]")
 {
     const TensorGrid<double, 3> grid = mixed();
     const std::array<std::vector<double>, 3> lines = grid.lines();
@@ -117,31 +97,27 @@ TEST_CASE("The lines of a grid bound the elements of the walk", "[grid]")
         REQUIRE(static_cast<int>(lines[direction].size())
                 == grid.knots(direction).num_elements() + 1);
 
-    for (const auto& element : grid) {
-        const std::array<int, 3> indices =
-            element_of(grid, element.index());
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        const std::array<int, 3> indices = element_of(grid, element);
+        const std::array<double, 3> start = grid.element_start(element);
+        const std::array<double, 3> end = grid.element_end(element);
 
         for (std::size_t direction = 0; direction < 3; ++direction) {
             const std::size_t index =
                 static_cast<std::size_t>(indices[direction]);
 
-            REQUIRE(element.start()[direction] == lines[direction][index]);
-            REQUIRE(element.end()[direction] == lines[direction][index + 1]);
+            REQUIRE(start[direction] == lines[direction][index]);
+            REQUIRE(end[direction] == lines[direction][index + 1]);
         }
 
-        // The bounds by index are those of the walk, and the element holds
-        // its midpoint and its start, on the knot lines
-        REQUIRE(grid.element_start(element.index()) == element.start());
-        REQUIRE(grid.element_end(element.index()) == element.end());
-
+        // The element holds its midpoint and its start, on the knot lines
         std::array<double, 3> middle{};
 
         for (std::size_t direction = 0; direction < 3; ++direction)
-            middle[direction] =
-                (element.start()[direction] + element.end()[direction]) / 2;
+            middle[direction] = (start[direction] + end[direction]) / 2;
 
-        REQUIRE(element_holding(grid, middle) == element.index());
-        REQUIRE(element_holding(grid, element.start()) == element.index());
+        REQUIRE(element_holding(grid, middle) == element);
+        REQUIRE(element_holding(grid, start) == element);
     }
 
     // The same elements on knots of other degrees and multiplicities
@@ -164,18 +140,17 @@ TEST_CASE("The faces of a grid join each pair of neighboring elements once",
     std::vector<std::array<double, 3>> starts;
     std::vector<std::array<double, 3>> ends;
 
-    for (const auto& element : grid) {
-        starts.push_back(element.start());
-        ends.push_back(element.end());
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        starts.push_back(grid.element_start(element));
+        ends.push_back(grid.element_end(element));
     }
 
     // Each pair of elements one apart along a direction, as direction,
     // element before and element after
     std::set<std::array<int, 3>> neighbors;
 
-    for (const auto& element : grid) {
-        const std::array<int, 3> indices =
-            element_of(grid, element.index());
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        const std::array<int, 3> indices = element_of(grid, element);
 
         for (std::size_t direction = 0; direction < 3; ++direction) {
             if (indices[direction] + 1 == grid.knots(direction).num_elements())
@@ -186,8 +161,8 @@ TEST_CASE("The faces of a grid join each pair of neighboring elements once",
             for (std::size_t axis = 0; axis < direction; ++axis)
                 stride *= grid.knots(axis).num_elements();
 
-            neighbors.insert({static_cast<int>(direction), element.index(),
-                              element.index() + stride});
+            neighbors.insert({static_cast<int>(direction), element,
+                              element + stride});
         }
     }
 
