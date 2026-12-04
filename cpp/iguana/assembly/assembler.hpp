@@ -906,7 +906,36 @@ public:
         requires (dim == 2);
 
     /// @brief Zeroes the tangent, residual and mass, keeping the pattern
+    ///        and the kept tangent
     void clear();
+
+    /**
+     * @brief Keeps a copy of the tangent as assembled so far, that of the
+     *        terms the same at every assembly, from which the next
+     *        assemblies start
+     *
+     * @details The copy replaces any kept before, and the assembler frees
+     *          it with its other matrices
+     */
+    void keep_tangent();
+
+    /// @brief Starts an assembly of the tangent from the kept one, or from
+    ///        zero if none was kept
+    void start_tangent();
+
+    /**
+     * @brief Starts an assembly of the residual from the kept tangent times
+     *        the coefficients, the residual of its terms, or from zero if
+     *        none was kept
+     *
+     * @param coefficients Coefficients of the unknowns, one each
+     *
+     * @throws std::invalid_argument If @p coefficients does not have one
+     *         entry per unknown
+     *
+     * @pre @p coefficients is not the residual
+     */
+    void start_residual(Vec coefficients);
 
     /// @brief Tangent, with a row and a column per unknown, owned by the
     ///        assembler unless a reference to it is taken
@@ -1125,6 +1154,9 @@ private:
 
     /// @brief Residual
     Vec residual_ = nullptr;
+
+    /// @brief Kept tangent, from which the assemblies start, or none
+    Mat kept_ = nullptr;
 };
 
 } // namespace iguana

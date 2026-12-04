@@ -1368,6 +1368,57 @@ def test_rebuilding_a_problem_frees_those_discarded(problem_type, capfd):
     assert A.getSize() == (b.getSize(), b.getSize())
 
 
+def live_objects(path):
+    """Number of PETSc objects of each class created and not yet destroyed,
+    from the log PETSc writes to a file, once its logging has begun."""
+    viewer = PETSc.Viewer().createASCII(str(path), comm=PETSc.COMM_SELF)
+    PETSc.Log.view(viewer)
+    viewer.destroy()
+    table = path.read_text().split('Object Type')[1].split('=====')[0]
+
+    return {name: int(created) - int(destroyed)
+            for name, created, destroyed
+            in re.findall(r'^\s*(\w[\w ]*?)\s+(\d+)\s+(\d+)', table, re.M)}
+
+
+def test_rebuilding_a_stabilized_problem_leaves_no_objects_behind(tmp_path):
+    """A moving boundary builds a nonlinear problem per step, each with its
+    ghost penalties assembled once. Every discarded one frees all its PETSc
+    objects, the tangent of its stabilizations included, so that the live
+    objects of each class stay the same over fifty rebuilds."""
+    PETSc.Log.begin()
+    patch = iguana.create_rectangle(lengths=(2., 1.), elements=(16, 8))
+    cell_types = [CellType.inside] * patch.grid.num_elements
+    element = StokesElement(1.)
+    space = MixedFunctionSpace.divergence_conforming(patch)
+    quadrature = gauss_quadrature(patch)
+    condition = NitscheCondition(element.u, edges(patch),
+                                 lambda x: np.zeros((len(x), 2)), 40.)
+
+    def solve():
+        stabilizations = [
+            GhostPenalty(element.u, patch, cell_types, .1, faces='global'),
+            MixedGhostPenalty(element, patch, cell_types, .05,
+                              faces='global')]
+        NonlinearProblem(element, space, quadrature,
+                         np.ones((quadrature.num_points, 2)),
+                         conditions=[condition],
+                         stabilizations=stabilizations,
+                         pressure_reference=(1., .5),
+                         petsc_options_prefix='rebuilt_stabilized_').solve()
+
+    for _ in range(5):
+        solve()
+
+    log = tmp_path / 'log.txt'
+    before = live_objects(log)
+
+    for _ in range(50):
+        solve()
+
+    assert live_objects(log) == before
+
+
 def test_invalid_arguments():
     patch = rectangle()
     space = FunctionSpace(patch)

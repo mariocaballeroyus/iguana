@@ -184,16 +184,14 @@ class _Problem:
         self._num_fixed = (self._held[0].size
                            - (pressure_reference is not None))
 
-        # The tangent of the stabilizations at zero coefficients, which starts
-        # every assembly of the tangent, their residual being its product
-        # with the coefficients
-        self._stabilization_tangent = None
-
+        # The tangent of the stabilizations at zero coefficients, which the
+        # assembler keeps and starts every assembly of the tangent from,
+        # their residual being its product with the coefficients
         if stabilizations:
             self._x.zeroEntries()
             self._tangent.zeroEntries()
             stabilization_form.assemble_tangent(self._assembler, self._x)
-            self._stabilization_tangent = self._tangent.duplicate(copy=True)
+            self._assembler.keep_tangent()
 
     @property
     def source(self) -> npt.NDArray[np.float64]:
@@ -511,10 +509,10 @@ class LinearProblem(_Problem):
         # stiffness K and the residual K 0 - F, so that its negative is the
         # load
         self._x.zeroEntries()
-        _assemble_tangent(self._form, self._assembler,
-                          self._stabilization_tangent, self._x)
-        _assemble_residual(self._form, self._assembler,
-                           self._stabilization_tangent, self._x)
+        self._assembler.start_tangent()
+        self._form.assemble_tangent(self._assembler, self._x)
+        self._assembler.start_residual(self._x)
+        self._form.assemble_residual(self._assembler, self._x)
         self._residual.scale(-1.)
 
         # Backward Euler: (K + M / step) u = F + M u_p / step
@@ -1020,9 +1018,11 @@ def _nonlinear_solver(
     solver = PETSc.SNES().create(PETSc.COMM_SELF)
 
     # What the assembly reads rather than the problem, which holds the solver:
-    # a discarded problem then leaves at once, not when Python seeks cycles
-    assembly = (problem._form, problem._assembler,
-                problem._stabilization_tangent, problem._held)
+    # a discarded problem then leaves at once, not when Python seeks cycles.
+    # No PETSc object of Python's among them, which, released as PETSc
+    # destroys the solver, would never be freed: the assembler keeps the
+    # tangent of the stabilizations itself
+    assembly = (problem._form, problem._assembler, problem._held)
     solver.setFunction(_evaluate_residual, problem._b, args=assembly)
     solver.setJacobian(_evaluate_tangent, problem._tangent, args=assembly)
 
@@ -1033,54 +1033,18 @@ def _nonlinear_solver(
     return solver
 
 
-def _assemble_tangent(
-    form: _cpp.Form2d | _cpp.THBForm2d,
-    assembler: _cpp.Assembler2d,
-    stabilization_tangent: PETSc.Mat | None,
-    x: PETSc.Vec,
-) -> None:
-    """Assemble the tangent at coefficients into that of the assembler,
-    starting from the tangent of the stabilizations."""
-    tangent = assembler.tangent
-
-    if stabilization_tangent is None:
-        tangent.zeroEntries()
-    else:
-        same = PETSc.Mat.Structure.SAME_NONZERO_PATTERN
-        stabilization_tangent.copy(tangent, same)
-
-    form.assemble_tangent(assembler, x)
-
-
-def _assemble_residual(
-    form: _cpp.Form2d | _cpp.THBForm2d,
-    assembler: _cpp.Assembler2d,
-    stabilization_tangent: PETSc.Mat | None,
-    x: PETSc.Vec,
-) -> None:
-    """Assemble the residual at coefficients into that of the assembler,
-    with that of the stabilizations, their tangent times the
-    coefficients."""
-    residual = assembler.residual
-    residual.zeroEntries()
-    form.assemble_residual(assembler, x)
-
-    if stabilization_tangent is not None:
-        stabilization_tangent.multAdd(x, residual, residual)
-
-
 def _evaluate_residual(
     solver: PETSc.SNES,
     x: PETSc.Vec,
     residual: PETSc.Vec,
     form: _cpp.Form2d | _cpp.THBForm2d,
     assembler: _cpp.Assembler2d,
-    stabilization_tangent: PETSc.Mat | None,
     held: tuple[npt.NDArray[np.integer], npt.NDArray[np.float64]],
 ) -> None:
     """Assemble the residual at coefficients into the vector the solver
     gives, which its line search may change for one of its own."""
-    _assemble_residual(form, assembler, stabilization_tangent, x)
+    assembler.start_residual(x)
+    form.assemble_residual(assembler, x)
     assembler.residual.copy(residual)
 
     # The equations of the held entries keep them at their values
@@ -1098,12 +1062,12 @@ def _evaluate_tangent(
     preconditioner: PETSc.Mat,
     form: _cpp.Form2d | _cpp.THBForm2d,
     assembler: _cpp.Assembler2d,
-    stabilization_tangent: PETSc.Mat | None,
     held: tuple[npt.NDArray[np.integer], npt.NDArray[np.float64]],
 ) -> None:
     """Assemble the tangent at coefficients, the matrix the solver was
     given."""
-    _assemble_tangent(form, assembler, stabilization_tangent, x)
+    assembler.start_tangent()
+    form.assemble_tangent(assembler, x)
     assembled = assembler.tangent
 
     # Rows and columns rather than rows, whose structure PETSc would drop for

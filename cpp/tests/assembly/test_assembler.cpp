@@ -1251,6 +1251,52 @@ TEST_CASE("The mass of an element shares the pattern of the stiffness",
                       std::invalid_argument);
 }
 
+TEST_CASE("A kept tangent starts the later assemblies of the tangent and "
+          "the residual", "[assembler]")
+{
+    const Basis basis = uneven();
+    const iguana::Patch<Basis, 2> patch = rectangle(basis);
+    const CellClassification<double, 2> classification =
+        all_cells(CellType::inside);
+    const iguana::FunctionSpace<Basis> space(basis, classification);
+    const iguana::QuadratureDomain<double, 2> quadrature =
+        inside_quadrature(basis, classification);
+    const iguana::PoissonElement<Basis, 2> element;
+
+    const Eigen::VectorXd source =
+        Eigen::VectorXd::Zero(quadrature.num_points());
+    const Coefficients zero(Eigen::VectorXd::Zero(space.num_dofs()));
+    const Eigen::VectorXd values =
+        Eigen::VectorXd::LinSpaced(space.num_dofs(), -1., 2.);
+    const Coefficients coefficients(values);
+
+    iguana::Assembler<Basis, 2> assembler(space, patch);
+    assembler.assemble_tangent(element, quadrature, source, zero);
+    const Eigen::SparseMatrix<double, Eigen::RowMajor> stiffness =
+        stiffness_of(assembler);
+
+    // Without a kept tangent, both start from zero
+    assembler.start_residual(coefficients);
+    assembler.start_tangent();
+
+    REQUIRE(stiffness_of(assembler).norm() == 0.);
+    REQUIRE(residual_of(assembler).norm() == 0.);
+
+    // Kept, its product with the coefficients starts the residual, and the
+    // stiffness the tangent, both after another assembly
+    assembler.assemble_tangent(element, quadrature, source, zero);
+    assembler.keep_tangent();
+    assembler.assemble_tangent(element, quadrature, source, zero);
+    assembler.start_residual(coefficients);
+    assembler.start_tangent();
+
+    const Eigen::VectorXd product = stiffness * values;
+
+    REQUIRE((stiffness_of(assembler) - stiffness).norm() == 0.);
+    REQUIRE((residual_of(assembler) - product).norm()
+            <= 1e-14 * product.norm());
+}
+
 TEST_CASE("A penalty on an embedded boundary imposes a field of the space",
           "[assembler]")
 {
