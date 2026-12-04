@@ -10,7 +10,8 @@ import iguana
 from iguana import (Boundary, CellType, ElasticityElement, FunctionSpace,
                     GhostPenalty, HierarchicalGrid,
                     LagrangeMultiplierCondition, MixedFunctionSpace,
-                    MixedGhostPenalty, NeumannCondition, NitscheCondition,
+                    MixedGhostPenalty, NavierStokesElement,
+                    NeumannCondition, NitscheCondition,
                     PenaltyCondition, PoissonElement, QuadratureBoundary,
                     QuadratureDomain, SkeletonMultiplierCondition,
                     SkeletonNitscheCondition, StokesElement,
@@ -308,6 +309,74 @@ def test_skeleton_nitsche_condition_steps_a_field_linear_in_time():
         problem.previous = u
 
         assert np.abs(u - time * field).max() < 1e-9
+
+
+@pytest.mark.petsc
+@pytest.mark.parametrize('symmetric', [True, False],
+                         ids=['symmetric', 'skew_symmetric'])
+def test_nitsche_conditions_pair_the_pressure_as_the_saddle_point(symmetric):
+    """The saddle point of a fluid is symmetric, −(p, div v) and
+    −(q, div u), and so is the coupling of the pressure in Nitsche's
+    conditions on its velocity, in either method: the adjoint pairs the
+    pressure q with the normal velocity as the boundary term pairs the
+    velocity with p. Without a shift, the block of a condition in the rows
+    of the pressure and the columns of the velocity is then the transpose of
+    the block in the rows of the velocity and the columns of the pressure,
+    for a Stokes and a Navier-Stokes element, along a boundary and across
+    faces. The tangent of the condition is the difference of those of two
+    problems with and without it, at zero."""
+    patch = rectangle()
+    cell_types, fractions = classify_cells(patch, square_sides())
+    space = FunctionSpace(patch, block_size=3)
+    inside = QuadratureDomain(patch)
+    inside.fill_gauss_legendre(CellType.inside, 3)
+    cells = QuadratureDomain(patch, cell_types)
+
+    for cell_type in (CellType.inside, CellType.cut, CellType.outside):
+        cells.fill_gauss_legendre(cell_type, 3)
+
+    edges = QuadratureBoundary(
+        patch, SurrogateBoundary(patch, [CellType.inside] * len(cell_types)),
+        3)
+
+    def velocity(points):
+        return points * [1., -1.]
+
+    def tangent(element, quadrature, conditions, **keywords):
+        problem = NonlinearProblem(element, space, quadrature,
+                                   np.zeros((quadrature.num_points, 2)),
+                                   conditions=conditions,
+                                   petsc_options_prefix='pairing_',
+                                   **keywords)
+        zero = problem.b.duplicate()
+        zero.zeroEntries()
+        problem.solver.computeJacobian(zero, problem.A)
+        size = problem.A.getSize()[0]
+
+        return problem.A.getValues(range(size), range(size))
+
+    pressure = np.arange(2, 3 * space.num_dofs, 3)
+    velocity_entries = np.setdiff1d(np.arange(3 * space.num_dofs), pressure)
+
+    for element in (StokesElement(1.5), NavierStokesElement(1.5)):
+        along = NitscheCondition(element.u, edges, velocity,
+                                 40. * element.viscosity, symmetric=symmetric)
+        across = SkeletonNitscheCondition(element.u, patch, cell_types,
+                                          square_sides(), velocity,
+                                          40. * element.viscosity, order=0,
+                                          symmetric=symmetric)
+
+        for condition, quadrature, keywords in (
+                (along, inside, {}),
+                (across, cells, {'cell_weights': fractions})):
+            block = (tangent(element, quadrature, [condition], **keywords)
+                     - tangent(element, quadrature, [], **keywords))
+            by_velocity = block[np.ix_(velocity_entries, pressure)]
+            by_pressure = block[np.ix_(pressure, velocity_entries)]
+
+            assert np.abs(by_velocity).max() > 0.
+            assert (np.abs(by_pressure - by_velocity.T).max()
+                    < 1e-12 * np.abs(by_velocity).max())
 
 
 def test_data_at_the_closest_points():

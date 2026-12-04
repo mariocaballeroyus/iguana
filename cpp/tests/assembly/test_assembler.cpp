@@ -2204,7 +2204,7 @@ TEST_CASE("A test side without the pressure leaves the continuity equations "
     const std::array<Element::U, 2> test_traces{Element::U(0, false),
                                                 Element::U(1, false)};
     const std::array<Element::T, 2> test_fluxes{
-        Element::T(viscosity, 0, false), Element::T(viscosity, 1, false)};
+        Element::T(viscosity, 0, 0.), Element::T(viscosity, 1, 0.)};
 
     iguana::Assembler<Basis, 2> assembler(space, patch, true);
     const Coefficients zero(Eigen::VectorXd::Zero(space.num_dofs()));
@@ -3693,7 +3693,7 @@ TEST_CASE("Skeleton multipliers impose a quadratic flow across the faces "
     const Element element(viscosity, 3.);
     const std::array<Element::U, 2> traces{Element::U(0), Element::U(1)};
     const std::array<Element::T, 2> viscous{
-        Element::T(viscosity, 0, false), Element::T(viscosity, 1, false)};
+        Element::T(viscosity, 0, 0.), Element::T(viscosity, 1, 0.)};
     const Element::P pressure;
 
     // f = −div(2μ ε(u)) + ∇p = (1 − 2μ, 1) for the quadratic flow
@@ -3849,8 +3849,8 @@ TEST_CASE("Skeleton multipliers need a trace and a flux per component, a "
 
     const Element::U along_x(0);
     const Element::U along_y(1);
-    const Element::T viscous_x(1., 0, false);
-    const Element::T viscous_y(1., 1, false);
+    const Element::T viscous_x(1., 0, 0.);
+    const Element::T viscous_y(1., 1, 0.);
     const Element::P pressure;
     const Condition::Traces velocity{std::cref(along_x), std::cref(along_y)};
     const Condition::Fluxes fluxes{std::cref(viscous_x), std::cref(viscous_y)};

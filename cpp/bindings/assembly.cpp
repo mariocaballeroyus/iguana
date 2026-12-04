@@ -156,8 +156,8 @@ void assembly(py::module_& module)
         .def(py::init<>());
 
     py::class_<StokesElement2d::T, Flux2d>(stokes_element_2d, "T")
-        .def(py::init<double, std::size_t, bool>(), py::arg("viscosity"),
-             py::arg("component"), py::arg("pressure") = true);
+        .def(py::init<double, std::size_t, double>(), py::arg("viscosity"),
+             py::arg("component"), py::arg("pressure") = 1.);
 
     py::class_<ElasticityElement2d> elasticity_element_2d(
         module, "ElasticityElement2d");
@@ -497,8 +497,8 @@ void assembly(py::module_& module)
         .def(py::init<>());
 
     py::class_<THBStokesElement2d::T, THBFlux2d>(thb_stokes_element_2d, "T")
-        .def(py::init<double, std::size_t, bool>(), py::arg("viscosity"),
-             py::arg("component"), py::arg("pressure") = true);
+        .def(py::init<double, std::size_t, double>(), py::arg("viscosity"),
+             py::arg("component"), py::arg("pressure") = 1.);
 
     py::class_<THBElasticityElement2d> thb_elasticity_element_2d(
         module, "THBElasticityElement2d");

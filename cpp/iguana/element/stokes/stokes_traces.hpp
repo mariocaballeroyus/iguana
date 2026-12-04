@@ -141,7 +141,8 @@ public:
  *
  * @details The traction is the stress of the fluid applied to the normal,
  *          the stress being twice the viscosity times the symmetric
- *          gradient of the velocity, less the pressure
+ *          gradient of the velocity, less the pressure times a factor,
+ *          σ(u, c p) n, one for the traction itself
  *
  * @tparam Basis Basis of the patch, TensorBSpline, TensorNURBS or
  *         THBSpline
@@ -158,13 +159,17 @@ public:
      * @param viscosity Dynamic viscosity μ of the fluid, that of the
      *        element
      * @param component Component of the traction, below n
-     * @param pressure Whether the traction holds the pressure, which a test
-     *        side keeping the velocity divergence-free leaves out
+     * @param pressure Factor c of the pressure: one for the traction, zero
+     *        for a test side keeping the velocity divergence-free, which
+     *        leaves the pressure out, and minus one for the test side of the
+     *        skew-symmetric Nitsche method, whose adjoint then pairs the
+     *        pressure with the normal velocity as the symmetric saddle point
+     *        of the element does
      *
      * @throws std::invalid_argument If the viscosity is not positive, or if
      *         the component is not one of the velocity
      */
-    T(Scalar viscosity, std::size_t component, bool pressure = true)
+    T(Scalar viscosity, std::size_t component, Scalar pressure = 1)
         : viscosity_(viscosity), component_(component), pressure_(pressure)
     {
         if (viscosity <= 0)
@@ -217,11 +222,9 @@ public:
             }
         }
 
-        // F_iq = −N_i(x_q) n_a(x_q) in the rows of the pressure
-        if (pressure_) {
-            flux.middleRows(first_row(values, n), pressure.rows()) =
-                -pressure * normals.col(component_).asDiagonal();
-        }
+        // F_iq = −c N_i(x_q) n_a(x_q) in the rows of the pressure
+        flux.middleRows(first_row(values, n), pressure.rows()) =
+            -pressure_ * pressure * normals.col(component_).asDiagonal();
     }
 
 private:
@@ -231,8 +234,8 @@ private:
     /// @brief Component of the traction
     std::size_t component_;
 
-    /// @brief Whether the traction holds the pressure
-    bool pressure_;
+    /// @brief Factor c of the pressure
+    Scalar pressure_;
 };
 
 } // namespace iguana

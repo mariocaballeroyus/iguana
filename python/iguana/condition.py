@@ -177,7 +177,11 @@ class NitscheCondition:
         method, which is stable without a penalty and so takes any
         non-negative one, zero included. Its system is not symmetric, and,
         not being adjoint consistent, it may lose up to half an order of the
-        L2 rate at low degree.
+        L2 rate at low degree. On the velocity of a fluid, whose saddle point
+        is symmetric, only the viscous traction of the adjoint changes sign:
+        the method tests with σ(v, −q) n, so that the pressure q pairs with
+        the normal velocity as in the symmetric method, as the boundary term
+        pairs the velocity with p.
 
         On a shifted quadrature, the adjoint and the penalty act on the
         Taylor expansion of the trace from each point to its closest point,
@@ -207,7 +211,8 @@ class NitscheCondition:
             symmetric: Whether the method is symmetric, rather than
                 skew-symmetric.
             test_pressure: Whether the pressure functions take part in the
-                test side, as they do unless a velocity leaves them out.
+                test side, as they do unless a velocity leaves them out,
+                with the sign of the symmetric method in either method.
 
         Raises:
             TypeError: If the trace is not the trace of an element, or if
@@ -290,7 +295,8 @@ class NitscheCondition:
         planar problem, which reads its values where they lie."""
         patch = self._quadrature.patch
         test_traces, test_fluxes = _test_side(self._trace, patch,
-                                              self._test_pressure)
+                                              self._test_pressure,
+                                              self._symmetric)
 
         for trace, flux, test_trace, test_flux, values in zip(
                 self._trace._cpp_traces(patch), self._trace._cpp_fluxes(patch),
@@ -700,7 +706,8 @@ class SkeletonNitscheCondition:
         point, where the values apply. With weights of one inside and zero
         elsewhere, it is Nitsche's condition on the surrogate boundary. As
         for `NitscheCondition`, the method may instead be skew-symmetric,
-        stable without a penalty.
+        stable without a penalty, testing the velocity of a fluid with
+        σ(v, −q) n.
 
         The expansion is a Taylor series of the functions of each cell.
         With the source of the Poisson equation it is instead the series of
@@ -775,7 +782,9 @@ class SkeletonNitscheCondition:
             num_points: The Gauss points on each face, positive. Without
                 them, one more than the highest degree of the patch.
             test_pressure: Whether the pressure functions take part in the
-                test side, as they do unless a velocity leaves them out.
+                test side, as they do unless a velocity leaves them out,
+                with the sign of the symmetric method in either method, as
+                for `NitscheCondition`.
 
         Raises:
             TypeError: If the trace is not the trace of an element, if the
@@ -972,7 +981,8 @@ class SkeletonNitscheCondition:
         lie."""
         patch = self._patch
         test_traces, test_fluxes = _test_side(self._trace, patch,
-                                              self._test_pressure)
+                                              self._test_pressure,
+                                              self._symmetric)
 
         for trace, flux, test_trace, test_flux, values in zip(
                 self._trace._cpp_traces(patch), self._trace._cpp_fluxes(patch),
@@ -1159,7 +1169,7 @@ class SkeletonMultiplierCondition:
         self._cpp_conditions = [patch._cpp_class(
             'SkeletonMultiplierCondition2d')(
             trace._cpp_traces(patch),
-            trace._cpp_fluxes(patch, pressure=False),
+            trace._cpp_fluxes(patch, pressure=0.),
             trace._element.p._cpp_traces(patch)[0], bases, quadrature,
             projection, int(order), self._penalty, self._symmetric,
             periodic=closed, loops=loops if self._pin else [],
@@ -1281,14 +1291,24 @@ def _test_side(
     trace: PoissonElement.U | StokesElement.U | ElasticityElement.U,
     patch: PlanarPatch,
     test_pressure: bool,
+    symmetric: bool,
 ) -> tuple[list[_cpp.Trace2d], list[_cpp.Flux2d]]:
     """Compiled traces and fluxes of the test functions of a condition on a
-    patch, those of its trace, less the pressure unless `test_pressure`."""
-    if test_pressure:
-        return trace._cpp_traces(patch), trace._cpp_fluxes(patch)
+    patch, those of its trace, less the pressure unless `test_pressure`.
 
-    return (trace._cpp_traces(patch, pressure=False),
-            trace._cpp_fluxes(patch, pressure=False))
+    The saddle point of a fluid is symmetric, −(p, div v) and −(q, div u), so
+    its adjoint must pair the pressure q with the normal velocity as the
+    boundary term pairs the velocity with p, in either method: the
+    skew-symmetric one, whose adjoint takes the opposite sign, tests with
+    the traction of the pressure negated, σ(v, −q) n."""
+    if not test_pressure:
+        return (trace._cpp_traces(patch, pressure=False),
+                trace._cpp_fluxes(patch, pressure=0.))
+
+    if isinstance(trace, StokesElement.U) and not symmetric:
+        return trace._cpp_traces(patch), trace._cpp_fluxes(patch, pressure=-1.)
+
+    return trace._cpp_traces(patch), trace._cpp_fluxes(patch)
 
 
 def _add_along(

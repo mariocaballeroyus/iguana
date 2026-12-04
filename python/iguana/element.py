@@ -120,11 +120,12 @@ class StokesElement:
         def _cpp_fluxes(
             self,
             patch: PlanarPatch,
-            pressure: bool = True,
+            pressure: float = 1.,
         ) -> list[_cpp.StokesElement2d.T | _cpp.THBStokesElement2d.T]:
             """The compiled fluxes conjugate to the traces, the components of
-            the traction, which Nitsche's method pairs with them, without
-            the pressure unless `pressure`."""
+            the traction, which Nitsche's method pairs with them, with the
+            pressure times `pressure`: one for the traction, zero without
+            the pressure and minus one for σ(u, −p) n."""
             element = patch._cpp_class('StokesElement2d')
             viscosity = self._element.viscosity
 

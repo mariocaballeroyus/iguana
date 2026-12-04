@@ -382,10 +382,19 @@ void check_traces(const Values& values, const Eigen::MatrixXd& points,
                     .maxCoeff() < 1e-12);
 
         // Without the pressure, the traction of the velocity alone
-        Element::T(viscosity, c, false).local_flux(values, normals, flux);
+        Element::T(viscosity, c, 0.).local_flux(values, normals, flux);
 
         REQUIRE(((flux.transpose() * fields).array()
                  - traction(component) - pressure * normal(component))
+                    .abs()
+                    .maxCoeff() < 1e-12);
+
+        // With the pressure negated, σ(u, −p) n, the test traction of the
+        // skew-symmetric Nitsche method
+        Element::T(viscosity, c, -1.).local_flux(values, normals, flux);
+
+        REQUIRE(((flux.transpose() * fields).array()
+                 - traction(component) - 2. * pressure * normal(component))
                     .abs()
                     .maxCoeff() < 1e-12);
     }
