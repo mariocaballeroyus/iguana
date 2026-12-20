@@ -199,25 +199,27 @@ public:
                  || std::same_as<Basis, THBSpline<Scalar, dim>>;
 
     /**
-     * @brief Replaces the values of every field by their derivatives across
-     *        the knot lines of a direction, of the order of the degree of its
-     *        basis there, in physical space
+     * @brief Replaces the values of every field by their derivatives of an
+     *        order across the knot lines of a direction, in physical space
      *
-     * Across a knot line of maximal continuity of a basis, these are the
-     * only derivatives that jump, as a ghost penalty compares them. The
-     * derivative of order p along the direction is scaled by |J^-T e_k|^p,
-     * the length of the physical gradient of its parameter. On an affine map
-     * its jump across the knot line is then that of the physical normal
-     * derivative of order p, and with orthogonal parametric directions, as
-     * on a rectangle, it is that derivative itself. The gradients, tangents,
-     * measures and physical gradients and Hessians stay those of the last
-     * reinit()
+     * Across a knot line of multiplicity r of a basis of degree p, the
+     * derivatives of orders p − r + 1 to p jump, as a ghost penalty compares
+     * them. The derivative of order l along the direction is scaled by
+     * |J^-T e_k|^l, the length of the physical gradient of its parameter.
+     * With orthogonal parametric directions, as on a rectangle, it is then
+     * the physical derivative of order l normal to the knot lines. On any
+     * affine map, so is its jump across a knot line where the derivatives
+     * of lower orders are continuous. It vanishes on a field of degree
+     * below l. The gradients, tangents, measures and physical gradients and
+     * Hessians stay those of the last reinit()
      *
      * @param direction Direction across the knot lines
+     * @param order Order l of the derivative
      *
-     * @pre reinit() was called, and @p direction lies in [0, dim)
+     * @pre reinit() was called, @p direction lies in [0, dim), and @p order
+     *      is non-negative
      */
-    void differentiate(std::size_t direction)
+    void differentiate(std::size_t direction, int order)
         requires std::same_as<Basis, TensorBSpline<Scalar, dim>>
                  || std::same_as<Basis, THBSpline<Scalar, dim>>;
 

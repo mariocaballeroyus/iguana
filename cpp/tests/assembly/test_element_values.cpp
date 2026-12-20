@@ -553,8 +553,8 @@ void check_several_bases()
         }
 
         // Each field expanded along the same shifts, small and different at
-        // every point, then differentiated to its own degree across each
-        // direction
+        // every point, then differentiated across each direction to every
+        // order up to the higher degree, above that of the patch's own basis
         const Eigen::MatrixXd shifts = .01 * points.array().cos().matrix();
         both.shift(shifts, 2);
 
@@ -565,14 +565,18 @@ void check_several_bases()
             REQUIRE(agree(both.values(field), alone[field].values()));
 
         for (std::size_t direction = 0; direction < d; ++direction) {
-            INFO("direction " << direction);
-            both.differentiate(direction);
+            for (int order = 0; order <= basis.degrees()[direction];
+                 ++order) {
+                INFO("direction " << direction << ", order " << order);
+                both.differentiate(direction, order);
 
-            for (Values& values : alone)
-                values.differentiate(direction);
+                for (Values& values : alone)
+                    values.differentiate(direction, order);
 
-            for (std::size_t field = 0; field < 2; ++field)
-                REQUIRE(agree(both.values(field), alone[field].values()));
+                for (std::size_t field = 0; field < 2; ++field)
+                    REQUIRE(agree(both.values(field),
+                                  alone[field].values()));
+            }
         }
     }
 }
@@ -712,11 +716,15 @@ TEST_CASE("Element values on a refined patch shift and differentiate a "
         REQUIRE(agree_on(fine.combination(0, 0), tensor.combination(0, 0)));
 
         for (std::size_t direction = 0; direction < 2; ++direction) {
-            INFO("direction " << direction);
             reinit();
-            fine.differentiate(direction);
-            tensor.differentiate(direction);
-            REQUIRE(agree_on(fine.values(), tensor.values()));
+
+            for (int order = 1; order <= coarse.basis().degrees()[direction];
+                 ++order) {
+                INFO("direction " << direction << ", order " << order);
+                fine.differentiate(direction, order);
+                tensor.differentiate(direction, order);
+                REQUIRE(agree_on(fine.values(), tensor.values()));
+            }
         }
 
         reinit();

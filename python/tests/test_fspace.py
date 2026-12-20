@@ -100,6 +100,45 @@ def test_other_degrees():
     assert np.array_equal(same.control_points, patch.control_points)
 
 
+def test_reduced_continuity():
+    """With a continuity s, every interior knot repeats p - s times, so the
+    quadratic C^0 space of a Taylor-Hood velocity has two functions per
+    element along each direction on the cells of the patch, and drops
+    those supported on outside cells alone. It shares a mixed space with
+    the pressure of the patch, and the maximal continuity gives the space
+    of the patch."""
+    patch = rectangle()
+    cell_types = [CellType.inside, CellType.cut, CellType.outside]
+    space = FunctionSpace(patch, cell_types, degrees=(2, 2),
+                          continuity=(0, 0))
+
+    for knots, linear in zip(space.knots, patch.knots):
+        assert np.array_equal(knots, np.concatenate([
+            [0.] * 3, np.repeat(linear[2:-2], 2), [1.] * 3]))
+
+    # Seven functions along x, the last two on the outside cell alone, by
+    # three along y, the first direction running fastest
+    kept = [along_x + 7 * along_y for along_y in range(3)
+            for along_x in range(5)]
+
+    assert space.num_dofs == 15
+    assert np.array_equal(space.functions, kept)
+    assert repr(space).endswith('continuity=(0, 0))')
+
+    with pytest.raises(ValueError):
+        space.control_points
+
+    pressure = FunctionSpace(patch, cell_types)
+    mixed = MixedFunctionSpace([space, space, pressure])
+
+    assert mixed.offsets == (0, 15, 30)
+    assert mixed.num_dofs == 30 + pressure.num_dofs
+
+    same = FunctionSpace(patch, continuity=(0, 0))
+
+    assert np.array_equal(same.control_points, patch.control_points)
+
+
 def test_divergence_conforming_space():
     """Each component of the velocity takes one degree more along its own
     direction than the pressure, which takes the basis of the patch, the
@@ -148,6 +187,21 @@ def test_invalid_arguments():
 
     with pytest.raises(TypeError):
         FunctionSpace(rational, degrees=(2, 2))
+
+    with pytest.raises(TypeError):
+        FunctionSpace(rational, continuity=(0, 0))
+
+    # An order per direction, from zero to the degree minus one, on a patch
+    # that is not refined
+    for continuity in ((0,), (-1, 0), (1, 0)):
+        with pytest.raises(ValueError):
+            FunctionSpace(rectangle(), continuity=continuity)
+
+    refined = iguana.create_rectangle(lengths=(1., 1.),
+                                      elements=(4, 4)).refine([0])
+
+    with pytest.raises(ValueError):
+        FunctionSpace(refined, continuity=(1, 1))
 
     # The fields of a mixed space, function spaces on one planar patch
     with pytest.raises(ValueError):

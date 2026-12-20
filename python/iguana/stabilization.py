@@ -82,14 +82,15 @@ class GhostPenalty:
         The penalty acts on the faces between the cells of a patch whose
         volume fractions are not both one, nor one and zero: the faces of
         the cut cells and those between outside cells. On each it
-        penalizes the jump of the derivative of the trace along the normal,
-        of the order p of the degree across the face, the only one that
-        jumps for splines of maximal continuity, scaled by the size h of
-        the cells as h^(2p - 1). It vanishes on any field that is one
-        polynomial across the faces, and extends the field from the
-        physical domain over every function the cells beyond it keep. The
-        patch must have simple interior knots, or lower derivatives would
-        jump too, which its problem rejects when it solves.
+        penalizes the jumps of the derivatives of the trace along the
+        normal of every order that jumps there, each order l scaled by the
+        size h of the cells as h^(2l - 1). Across a knot of multiplicity r
+        of the space of the field, of degree p across the face, these are
+        the orders p - r + 1 to p: the order p alone for splines of maximal
+        continuity, and every order from one for a C^0 space, such as the
+        velocity of a Taylor-Hood space. It vanishes on any field that is
+        one polynomial across the faces, and extends the field from the
+        physical domain over every function the cells beyond it keep.
 
         The penalty may instead act on either kind of face alone, so that
         two penalties of different strengths share the faces, such as a
@@ -111,15 +112,17 @@ class GhostPenalty:
         stabilization and zero without. The penalty given stays positive
         for every trace.
 
-        Normalized, the penalty is divided on each face by
-        (p!)^2 (2p + 1), with p the degree of each field across it. The
-        term on a face is then the squared difference over a cell between
-        its polynomial and that of its neighbour extended into it, so that
-        on equal cells of maximal continuity it is `VolumeGhostPenalty`
-        with half the penalty, whatever the degrees, such as those of the
-        components of a divergence-conforming velocity, which differ by
-        component and by face. Without it, the same penalty acts more
-        strongly the higher the degree.
+        Normalized, the penalty of each order l is divided by
+        (l!)^2 (2l + 1). The term of an order on a face is then the squared
+        difference over a cell between its polynomial and that of its
+        neighbour extended into it, were the jump of that order the only
+        one, so that on equal cells of maximal continuity it is
+        `VolumeGhostPenalty` with half the penalty, whatever the degrees,
+        such as those of the components of a divergence-conforming
+        velocity, which differ by component and by face. So it is too on a
+        field of any continuity whose derivatives of a single order jump
+        across each face. Without it, the same penalty acts more strongly
+        the higher the degree.
 
         Args:
             trace: The trace whose jumps are penalized, such as the field u
@@ -134,8 +137,8 @@ class GhostPenalty:
             faces: The faces it acts on: `'all'`, `'cut'`, those of the cut
                 cells, `'outside'`, those between two outside cells, or
                 `'global'`, every interior face.
-            normalized: Whether to divide the penalty by (p!)^2 (2p + 1),
-                with p the degree of each field across each face.
+            normalized: Whether to divide the penalty of each order l by
+                (l!)^2 (2l + 1).
 
         Raises:
             TypeError: If the trace is not one of a Poisson or a Stokes
@@ -188,8 +191,8 @@ class GhostPenalty:
 
     @property
     def normalized(self) -> bool:
-        """Whether the penalty is divided by (p!)^2 (2p + 1) on each
-        face."""
+        """Whether the penalty of each order l is divided by
+        (l!)^2 (2l + 1)."""
         return self._normalized
 
     def _add_to(self, form: _cpp.Form2d | _cpp.THBForm2d) -> None:
@@ -358,8 +361,8 @@ class MixedGhostPenalty:
 
         The patch must have an affine map whose linear part is diagonal, so
         that the derivatives along its directions add up to the divergence,
-        and simple interior knots, and the space must have a field for each
-        component of the velocity and one for the pressure, which its
+        and the space must have a field for each component of the velocity
+        and one for the pressure, each with simple interior knots, which its
         problem rejects when it solves.
 
         Args:

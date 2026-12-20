@@ -3,6 +3,9 @@
 
 """Tests of the stabilizations of a discrete problem"""
 
+import itertools
+import math
+
 import numpy as np
 import pytest
 
@@ -35,7 +38,7 @@ def rectangle():
     return iguana.create_rectangle(lengths=(3., 2.), elements=(14, 14))
 
 
-def circle(clockwise=False):
+def circle(clockwise=False, centre=CENTRE, radius=RADIUS):
     """The circle as four quadratic arcs joined at double knots,
     counterclockwise, or clockwise as an obstacle, whose domain is the
     region around it."""
@@ -50,8 +53,50 @@ def circle(clockwise=False):
 
     return Boundary([iguana.create_curve(
         degree=2, knots=[0., 0., 0., .25, .25, .5, .5, .75, .75, 1., 1., 1.],
-        control_points=CENTRE + RADIUS * points,
+        control_points=centre + radius * points,
         weights=[1., corner, 1., corner, 1., corner, 1., corner, 1.])])
+
+
+def truncated_power(knots, degree, power, start):
+    """Coefficients of (t - start)_+^power in the B-splines of a degree on
+    knots, by Marsden's identity: for the functions reaching past the start,
+    the sum of the products of each choice of power of their inner knots
+    minus the start, over the binomial coefficient of the degree and the
+    power. The start is the first knot, for (t - start)^power, or a knot
+    repeated enough for the spline to lie in the space."""
+    coefficients = np.zeros(len(knots) - degree - 1)
+
+    for function in range(len(coefficients)):
+        if knots[function + degree + 1] > start:
+            inner = knots[function + 1:function + degree + 1] - start
+            coefficients[function] = (
+                sum(math.prod(chosen) for chosen
+                    in itertools.combinations(inner, power))
+                / math.comb(degree, power))
+
+    return coefficients
+
+
+def poisson_operator(element, space, stabilizations):
+    """Matrix of a Poisson problem on a space whose cells all lie inside,
+    with its boundary imposed by Nitsche's method."""
+    patch = space.patch
+    cell_types = [CellType.inside] * patch.grid.num_elements
+
+    quadrature = QuadratureDomain(patch)
+    quadrature.fill_gauss_legendre(CellType.inside, 3)
+    sides = QuadratureBoundary(patch, SurrogateBoundary(patch, cell_types), 3)
+    condition = NitscheCondition(element.u, sides, lambda x: np.zeros(len(x)),
+                                 40.)
+    problem = LinearProblem(element, space, quadrature,
+                            np.zeros(quadrature.num_points),
+                            conditions=[condition],
+                            stabilizations=stabilizations,
+                            petsc_options_prefix='continuity_')
+    problem.solve()
+    size = problem.A.getSize()[0]
+
+    return problem.A.getValues(range(size), range(size))
 
 
 @pytest.mark.petsc
@@ -204,6 +249,144 @@ def test_normalized_ghost_penalty_is_the_volume_one_on_equal_cells():
     by_volume = operator([volume]) - plain
 
     assert np.abs(by_face - by_volume).max() < 1e-12 * np.abs(by_face).max()
+
+
+@pytest.mark.petsc
+def test_ghost_penalty_holds_polynomials_of_a_continuous_space():
+    """On the quadratic space continuous across every knot, the penalty
+    takes the jumps of the first and the second derivatives across each
+    face, which vanish on every polynomial of degree two along each
+    direction, all of which the space holds."""
+    patch = iguana.create_rectangle(lengths=(3., 2.), elements=(6, 4))
+    cell_types = [CellType.inside] * patch.grid.num_elements
+    space = FunctionSpace(patch, continuity=(0, 0))
+    along_x, along_y = space.knots
+    element = PoissonElement()
+    plain = poisson_operator(element, space, [])
+
+    for normalized in (False, True):
+        ghost = GhostPenalty(element.u, patch, cell_types, .3,
+                             faces='global', normalized=normalized)
+        penalty = poisson_operator(element, space, [ghost]) - plain
+
+        for power_x, power_y in itertools.product(range(3), repeat=2):
+            polynomial = np.kron(
+                truncated_power(along_y, 2, power_y, 0.),
+                truncated_power(along_x, 2, power_x, 0.))
+
+            assert (np.abs(penalty @ polynomial).max()
+                    < 1e-12 * np.abs(penalty).max())
+
+
+@pytest.mark.petsc
+def test_normalized_ghost_penalty_takes_each_order_as_the_volume_one():
+    """On the quadratic space continuous across every knot, a field whose
+    first derivatives alone jump, (x - x0)_+ + (y - y0)_+ with x0 and y0
+    knots, or whose second derivatives alone jump, with squares, costs the
+    normalized ghost penalty on equal cells what it costs the volume one of
+    half the penalty, as any field of maximal continuity does."""
+    patch = iguana.create_rectangle(lengths=(3., 2.), elements=(6, 4))
+    cell_types = [CellType.inside] * patch.grid.num_elements
+    space = FunctionSpace(patch, continuity=(0, 0))
+    along_x, along_y = space.knots
+    element = PoissonElement()
+
+    face = GhostPenalty(element.u, patch, cell_types, .3, faces='global',
+                        normalized=True)
+    volume = VolumeGhostPenalty(element.u, patch, cell_types, .15,
+                                faces='global')
+
+    plain = poisson_operator(element, space, [])
+    by_face = poisson_operator(element, space, [face]) - plain
+    by_volume = poisson_operator(element, space, [volume]) - plain
+
+    # The double knots in the middle of each direction
+    x0 = np.unique(along_x)[3]
+    y0 = np.unique(along_y)[2]
+
+    for power in (1, 2):
+        field = (np.kron(np.ones(len(along_y) - 3),
+                         truncated_power(along_x, 2, power, x0))
+                 + np.kron(truncated_power(along_y, 2, power, y0),
+                           np.ones(len(along_x) - 3)))
+        energy = field @ by_face @ field
+
+        assert energy > 0.
+        assert energy == pytest.approx(field @ by_volume @ field, rel=1e-12)
+
+
+@pytest.mark.petsc
+def test_ghost_penalty_bounds_the_conditioning_of_taylor_hood():
+    """On the Taylor-Hood space of a linear patch, each component of the
+    velocity quadratic and continuous, the pressure the linear basis of the
+    patch, inside a circle that cuts a cell ever less, the ghost penalties
+    of the velocity and the pressure keep the condition number of the
+    system bounded, and the rigid rotation the circle imposes exact.
+    Without them, on the space of the cells that are not outside, the
+    condition number grows as the cut shrinks."""
+    patch = iguana.create_rectangle(lengths=(3., 2.), elements=(12, 8),
+                                    degrees=(1, 1))
+    element = StokesElement(1.)
+    radius = .7
+
+    def solve(gap, ghost):
+        # The circle reaches past the knot line x = 2 by the gap alone
+        centre = np.array([2. - radius + gap, 1.11])
+        boundary = circle(centre=centre, radius=radius)
+        cell_types, fractions = classify_cells(patch, boundary)
+
+        quadrature = QuadratureDomain(patch, cell_types)
+
+        for cell_type in (CellType.inside, CellType.cut, CellType.outside):
+            quadrature.fill_gauss_legendre(cell_type, 3)
+
+        def rotation(points):
+            return np.column_stack([centre[1] - points[:, 1],
+                                    points[:, 0] - centre[0]])
+
+        condition = NitscheCondition(element.u,
+                                     QuadratureBoundary(patch, boundary, 4),
+                                     rotation, 40.)
+
+        # The penalties extend the fields over every function of the
+        # patch, which the space keeps, while without them the functions of
+        # outside cells alone are dropped
+        kept = None if ghost else cell_types
+        space = MixedFunctionSpace(
+            [FunctionSpace(patch, kept, degrees=(2, 2), continuity=(0, 0))
+             for _ in range(2)] + [FunctionSpace(patch, kept)])
+        ghosts = ([GhostPenalty(trace, patch, cell_types, .1)
+                   for trace in (element.u, element.p)] if ghost else [])
+
+        problem = LinearProblem(element, space, quadrature,
+                                np.zeros((quadrature.num_points, 2)),
+                                cell_weights=fractions,
+                                conditions=[condition], stabilizations=ghosts,
+                                pressure_reference=centre,
+                                petsc_options_prefix='taylor_hood_')
+        solution = problem.solve()
+        size = problem.A.getSize()[0]
+
+        angles = np.linspace(0., 2. * np.pi, 8, endpoint=False)
+        points = centre + .5 * radius * np.column_stack([np.cos(angles),
+                                                         np.sin(angles)])
+        error = np.abs(trace_at_points(element.u, space, solution, points)
+                       - rotation(points)).max()
+
+        return np.linalg.cond(problem.A.getValues(range(size),
+                                                  range(size))), error
+
+    # The cut fraction of the cells past x = 2 falls from about 1e-3 to
+    # about 1e-8
+    stabilized = [solve(gap, True) for gap in (1e-3, 1e-6)]
+    unstabilized = [solve(gap, False) for gap in (1e-3, 1e-6)]
+
+    # About 7e5 either way, which a penalty of the second derivatives alone
+    # leaves singular, blind to the kinks of the functions beyond the circle
+    assert all(error < 1e-10 for _, error in stabilized)
+    assert all(condition < 1e7 for condition, _ in stabilized)
+    assert stabilized[1][0] < 2. * stabilized[0][0]
+    assert unstabilized[1][0] > 1e3 * unstabilized[0][0]
 
 
 @pytest.mark.petsc

@@ -385,11 +385,10 @@ class LinearProblem(_Problem):
                 the plane, if the fixed entries are not a pair of indices
                 inside the system, each once, and one value each, or if a
                 `GhostPenalty` is given on a patch whose map is not affine,
-                or that repeats an interior knot, or a `MixedGhostPenalty`
-                on a patch whose map is not affine with a diagonal linear
-                part, or that repeats an interior knot, or on a space
-                without a field for each component of the velocity and one
-                for the pressure.
+                or a `MixedGhostPenalty` on a patch whose map is not affine
+                with a diagonal linear part, or on a space that repeats an
+                interior knot or without a field for each component of the
+                velocity and one for the pressure.
         """
         # Taken at rest, where its convection vanishes
         if isinstance(element, NavierStokesElement):
@@ -659,11 +658,11 @@ class NonlinearProblem(_Problem):
                 pressure or is not a point of the plane, if the fixed
                 entries are not a pair of indices inside the system, each
                 once, and one value each, or if a `GhostPenalty` is given on
-                a patch whose map is not affine, or that repeats an interior
-                knot, or a `MixedGhostPenalty` on a patch whose map is not
-                affine with a diagonal linear part, or that repeats an
-                interior knot, or on a space without a field for each
-                component of the velocity and one for the pressure.
+                a patch whose map is not affine, or a `MixedGhostPenalty` on
+                a patch whose map is not affine with a diagonal linear part,
+                or on a space that repeats an interior knot or without a
+                field for each component of the velocity and one for the
+                pressure.
         """
         conditions = list(conditions)
 

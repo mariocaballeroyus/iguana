@@ -4,15 +4,15 @@
 """Function spaces, the functions of a patch that carry unknowns
 
 A function space holds the basis functions that a field is built from,
-those of a patch or B-splines of other degrees on its knots. The standard
-space gives one degree of freedom to each function active on a cell that is
-not outside the physical domain, so that a function supported on outside
-cells alone carries none. A field of several components, such as the
-velocity and the pressure of a fluid, gives each degree of freedom a
-coefficient per component, as many as the block size of the space. A mixed
-space holds several fields instead, each a function space of its own
-degrees, such as the velocity and the pressure of a divergence-conforming
-space.
+those of a patch or B-splines of other degrees or continuity on its knots,
+such as the C^0 velocity of a Taylor-Hood space. The standard space gives
+one degree of freedom to each function active on a cell that is not
+outside the physical domain, so that a function supported on outside cells
+alone carries none. A field of several components, such as the velocity
+and the pressure of a fluid, gives each degree of freedom a coefficient
+per component, as many as the block size of the space. A mixed space holds
+several fields instead, each a function space of its own degrees, such as
+the velocity and the pressure of a divergence-conforming space.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ class FunctionSpace:
         *,
         block_size: int = 1,
         degrees: Sequence[int] | None = None,
+        continuity: Sequence[int] | None = None,
     ) -> None:
         """Initialize the space of a basis on the elements of a patch.
 
@@ -55,6 +56,12 @@ class FunctionSpace:
         those degrees on its grid do, their functions selected level by
         level by the same domains as those of the patch.
 
+        With a continuity s along a direction, the B-splines are C^s
+        across every interior knot line normal to it instead, each distinct
+        interior knot repeated p - s times for the degree p there, such as
+        the C^0 velocity of a Taylor-Hood space. The repeated knots add no
+        elements, so the cells stay those of the patch.
+
         Args:
             patch: The background patch, a planar, surface or volume
                 patch, whose elements carry the space.
@@ -66,14 +73,21 @@ class FunctionSpace:
             degrees: The degree of the basis along each direction, on the
                 knots of the patch, which must be open. Without them, the
                 degrees of the patch.
+            continuity: The order of continuity of the basis across the
+                interior knots along each direction, from zero to its
+                degree minus one, on a patch that is not refined. Without
+                it, the interior knots keep the multiplicities of the
+                patch.
 
         Raises:
             TypeError: If the patch is not a planar, surface or volume
-                patch, or if degrees are given for a NURBS patch, whose
-                weights belong to its own basis.
+                patch, or if degrees or a continuity are given for a NURBS
+                patch, whose weights belong to its own basis.
             ValueError: If there is not one cell type per element, if the
-                block size is not positive, or if the degrees are not one
-                non-negative degree per direction on open knots.
+                block size is not positive, if the degrees are not one
+                non-negative degree per direction on open knots, or if the
+                continuity is not one order per direction from zero to the
+                degree minus one, or is given on a refined patch.
         """
         if isinstance(patch, VolumePatch):
             space = _cpp.FunctionSpace3d
@@ -104,19 +118,22 @@ class FunctionSpace:
         if block_size < 1:
             raise ValueError('the block size must be positive')
 
-        if degrees is None:
+        if degrees is None and continuity is None:
             basis = patch._cpp_object.basis
             self._degrees = tuple(patch.degrees)
             self._knots = tuple(patch.knots)
         elif space is _cpp.NURBSFunctionSpace2d:
             raise TypeError('a NURBS patch spans its space with its own '
-                            'degrees')
+                            'basis')
         else:
-            basis, self._degrees, self._knots = _bspline_basis(patch,
-                                                               degrees)
+            basis, self._degrees, self._knots = _bspline_basis(
+                patch, patch.degrees if degrees is None else degrees,
+                continuity)
 
         self._patch = patch
         self._basis = basis
+        self._continuity = (None if continuity is None
+                            else tuple(int(order) for order in continuity))
         self._cpp_object = space(basis, classification(list(cell_types)),
                                  int(block_size))
 
@@ -160,12 +177,13 @@ class FunctionSpace:
         otherwise, those of the hierarchical functions on a refined patch.
 
         Raises:
-            ValueError: If the space has other degrees than its patch,
-                whose control points belong to the basis of the patch.
+            ValueError: If the space has other degrees or knots than its
+                patch, whose control points belong to the basis of the
+                patch.
         """
-        if self._degrees != tuple(self._patch.degrees):
-            raise ValueError('a space of other degrees than its patch has no '
-                             'control points')
+        if not self._spans_patch_basis():
+            raise ValueError('a space of other degrees or knots than its '
+                             'patch has no control points')
 
         return self._patch.control_points[self._cpp_object.functions]
 
@@ -215,6 +233,13 @@ class FunctionSpace:
 
         return np.flatnonzero(on_sides)
 
+    def _spans_patch_basis(self) -> bool:
+        """Whether the basis of the space is that of its patch, of the
+        same degrees and knots."""
+        return (self._degrees == tuple(self._patch.degrees)
+                and all(np.array_equal(own, knots) for own, knots
+                        in zip(self._knots, self._patch.knots)))
+
     def _holds_unknowns(self, num_unknowns: int) -> bool:
         """Whether the space gives each of a number of unknowns a component
         of its field."""
@@ -255,6 +280,9 @@ class FunctionSpace:
 
         if self._degrees != tuple(self._patch.degrees):
             details.append(f'degrees={self._degrees}')
+
+        if self._continuity is not None:
+            details.append(f'continuity={self._continuity}')
 
         if self.block_size != 1:
             details.append(f'block_size={self.block_size}')
@@ -411,22 +439,41 @@ class MixedFunctionSpace:
 def _bspline_basis(
     patch: PlanarPatch | SurfacePatch | VolumePatch,
     degrees: Sequence[int],
+    continuity: Sequence[int] | None = None,
 ) -> tuple[_cpp.BivariateBSpline | _cpp.TrivariateBSpline
            | _cpp.THBSpline2d, tuple[int, ...],
            tuple[npt.NDArray[np.float64], ...]]:
     """B-splines of some degrees on the knots of a patch, with its interior
-    knots and its ends repeated once per degree plus one, and their degrees
-    and knots, hierarchical on the grid of a refined patch."""
+    knots, or each of them p - s times for a continuity s, and its ends
+    repeated once per degree plus one, and their degrees and knots,
+    hierarchical on the grid of a refined patch."""
     degrees = tuple(int(degree) for degree in degrees)
 
     if len(degrees) != len(patch.degrees) or min(degrees) < 0:
         raise ValueError('the degrees must be one non-negative degree per '
                          'direction')
 
+    refined = isinstance(patch, PlanarPatch) and patch.refined
+
+    if continuity is not None:
+        continuity = tuple(int(order) for order in continuity)
+
+        # The levels of a refined patch insert their knots once
+        if refined:
+            raise ValueError('a refined patch keeps the continuity of its '
+                             'knots')
+
+        if (len(continuity) != len(degrees)
+                or any(not 0 <= order < degree
+                       for order, degree in zip(continuity, degrees))):
+            raise ValueError('the continuity must be one order per '
+                             'direction, from zero to the degree minus one')
+
     axes = []
     all_knots = []
 
-    for degree, own, knots in zip(degrees, patch.degrees, patch.knots):
+    for direction, (degree, own, knots) in enumerate(
+            zip(degrees, patch.degrees, patch.knots)):
         # Open knots repeat each end once per degree plus one
         start, end = knots[:own + 1], knots[len(knots) - own - 1:]
 
@@ -434,13 +481,18 @@ def _bspline_basis(
             raise ValueError('the knots of the patch must be open')
 
         interior = knots[own + 1:len(knots) - own - 1]
+
+        # C^s across a knot of multiplicity p - s
+        if continuity is not None:
+            interior = np.repeat(np.unique(interior),
+                                 degree - continuity[direction])
         knots = np.concatenate([np.full(degree + 1, knots[0]), interior,
                                 np.full(degree + 1, knots[-1])])
 
         axes.append(_cpp.BSpline(degree, knots.tolist()))
         all_knots.append(knots)
 
-    if isinstance(patch, PlanarPatch) and patch.refined:
+    if refined:
         basis = _cpp.THBSpline2d(patch.grid._cpp_object, degrees)
     elif len(axes) == 2:
         basis = _cpp.BivariateBSpline(axes)
