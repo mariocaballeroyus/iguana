@@ -2508,7 +2508,7 @@ TEST_CASE("A volume ghost penalty extends a field of any continuity",
           "[assembler]")
 {
     // Quadratic along both directions, continuous only across xi = .5,
-    // where the knot repeats, which the face penalty refuses
+    // where the knot repeats
     const Basis basis(TensorGrid<double, 2>(
         {KnotVector<double>(2, {0., 0., 0., .5, .5, 1., 1., 1.}),
          KnotVector<double>(2, {0., 0., 0., .5, 1., 1., 1.})}));
@@ -2556,8 +2556,8 @@ TEST_CASE("A volume ghost penalty extends a field of any continuity",
     REQUIRE(v.dot(stiffness * v) > 1e-3 * stiffness.diagonal().maxCoeff());
 }
 
-TEST_CASE("A ghost penalty needs coupled faces, simple interior knots and an "
-          "affine B-spline patch", "[assembler]")
+TEST_CASE("A ghost penalty needs coupled faces and an affine B-spline patch",
+          "[assembler]")
 {
     const Basis basis = cubic_by_quadratic();
     const iguana::Patch<Basis, 2> patch = rectangle(basis);
@@ -2590,21 +2590,6 @@ TEST_CASE("A ghost penalty needs coupled faces, simple interior knots and an "
     iguana::Assembler<Basis, 2> on_curved(space, curved, true);
 
     REQUIRE_THROWS_AS(on_curved.assemble_tangent(ghost, quadrature, zero),
-                      std::invalid_argument);
-
-    // A repeated knot of the space, across which the second derivatives jump
-    // too, though the patch's knots are simple
-    const Basis repeated(TensorGrid<double, 2>(
-        {KnotVector<double>(3, {0., 0., 0., 0., .2, .6, .6, 1., 1., 1., 1.}),
-         KnotVector<double>(2, {0., 0., 0., .7, 1., 1., 1.})}));
-    const iguana::FunctionSpace<Basis> repeated_space(
-        repeated, all_cells(CellType::inside));
-    iguana::Assembler<Basis, 2> on_repeated(repeated_space, patch, true);
-    const Coefficients repeated_zero(
-        Eigen::VectorXd::Zero(repeated_space.num_dofs()));
-
-    REQUIRE_THROWS_AS(on_repeated.assemble_tangent(ghost, quadrature,
-                                                   repeated_zero),
                       std::invalid_argument);
 
     // A NURBS patch, affine with unit weights
@@ -3385,8 +3370,8 @@ TEST_CASE("A term on one field of a mixed space is the term of that field "
     }
 }
 
-TEST_CASE("Several fields share no block size, and a ghost penalty needs "
-          "simple interior knots of its own field", "[assembler]")
+TEST_CASE("Several fields share no block size, and a ghost penalty reads "
+          "the knots of its own field", "[assembler]")
 {
     const iguana::Patch<Basis, 2> patch = rectangle(uneven());
 
@@ -3427,10 +3412,55 @@ TEST_CASE("Several fields share no block size, and a ghost penalty needs "
     const iguana::SkeletonGhostPenalty<Basis, 2> on_missing(missing, 1.);
 
     REQUIRE_NOTHROW(assembler.assemble_tangent(on_second, skeleton, zero));
-    REQUIRE_THROWS_AS(assembler.assemble_tangent(on_first, skeleton, zero),
-                      std::invalid_argument);
     REQUIRE_THROWS_AS(assembler.assemble_tangent(on_missing, skeleton, zero),
                       std::invalid_argument);
+
+    // (xi - .6)_+^2 on the first field, cubic and C^1 across its double knot
+    // xi = .6, by Marsden's identity: for the functions reaching past .6,
+    // the sums of the products of pairs of t_{i+1} - .6, ..., t_{i+3} - .6
+    // over three. The second field is left at zero
+    const std::vector<double>& t = repeated.axis(0).knots().values();
+    const int count = repeated.axis(0).num_functions();
+    Eigen::VectorXd kink = Eigen::VectorXd::Zero(count);
+
+    for (int function = 0; function < count; ++function) {
+        if (t[function + 4] <= .6)
+            continue;
+
+        double sum = 0.;
+        double squares = 0.;
+
+        for (int k = 1; k <= 3; ++k) {
+            const double shifted = t[function + k] - .6;
+            sum += shifted;
+            squares += shifted * shifted;
+        }
+
+        kink(function) = (sum * sum - squares) / 6.;
+    }
+
+    Eigen::VectorXd v = Eigen::VectorXd::Zero(repeated_space.num_dofs()
+                                              + scalar.num_dofs());
+
+    for (int function = 0; function < repeated.num_functions(); ++function)
+        v(function) = kink(function % count);
+
+    // Its second derivative alone jumps, by 2 / width^2 in physical space,
+    // across the faces of xi = .6, between cells of width .4 on either side
+    // and heights .7 and .3, which the third derivatives alone would miss
+    const double jump = 2. / (width * width);
+    double expected = 0.;
+
+    for (const double span : {.7, .3}) {
+        const double size = std::sqrt(width * .4 * height * span);
+        expected += std::pow(size, 3) * jump * jump * height * span;
+    }
+
+    assembler.clear();
+    assembler.assemble_tangent(on_first, skeleton, zero);
+
+    REQUIRE_THAT(v.dot(stiffness_of(assembler) * v),
+                 WithinRel(expected, 1e-12));
 }
 
 TEST_CASE("Lagrange multipliers impose a trace and equal the negative of "

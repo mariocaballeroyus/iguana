@@ -322,6 +322,37 @@ bool simple_interior_knots(const HierarchicalGrid<T, d>& grid)
 }
 
 /**
+ * @brief Multiplicity r of the knot at which an element starts along a
+ *        direction, across which the splines of degree p are C^(p − r)
+ */
+template<std::floating_point T, std::size_t d>
+int start_multiplicity(const TensorGrid<T, d>& grid, int element,
+                       std::size_t direction)
+{
+    const std::vector<T>& knots = grid.knots(direction).values();
+    const T knot = grid.element_start(element)[direction];
+
+    return static_cast<int>(std::count(knots.begin(), knots.end(), knot));
+}
+
+/**
+ * @brief Multiplicity of the knot at which an active element of a
+ *        hierarchical grid starts along a direction, that of the coarsest
+ *        level: each level halves the elements of the one before, which
+ *        adds simple knots alone
+ */
+template<std::floating_point T, std::size_t d>
+int start_multiplicity(const HierarchicalGrid<T, d>& grid, int element,
+                       std::size_t direction)
+{
+    const std::vector<T>& knots = grid.level(0).knots(direction).values();
+    const T knot = grid.element_start(element)[direction];
+
+    return std::max(
+        static_cast<int>(std::count(knots.begin(), knots.end(), knot)), 1);
+}
+
+/**
  * @brief Sums the rows and columns of the local matrix of a face that share
  *        a degree of freedom, those of a function active on both of its
  *        cells, so that PETSc adds each entry once
@@ -879,12 +910,16 @@ void visit_jump_faces(
 }
 
 /**
- * @brief Visits the faces of a skeleton quadrature, with the values of each
- *        cell at their points differentiated across the face to the degree
- *        of a basis there, and the face weights
+ * @brief Visits the faces of a skeleton quadrature once per order of the
+ *        derivatives of a basis that jump across each, with the values of
+ *        each cell at their points differentiated across the face to that
+ *        order, and the face weights
+ *
+ * Across a knot of multiplicity r of the basis, of degree p there, the
+ * orders are p − r + 1 to p, the values too past r = p
  *
  * @param visit Called with the cells before and after the face, the values
- *        of each, the weights and the degree
+ *        of each, the weights and the order
  */
 template<typename Basis, std::size_t n, typename Visit>
 void visit_ghost_faces(
@@ -912,13 +947,14 @@ void visit_ghost_faces(
             static_cast<std::size_t>(quadrature.directions()(face));
         const int degree = basis.degrees()[direction];
 
-        // The values of each cell, with its own polynomial, differentiated
-        // across the face at the same points
+        // The knot of the face, at which the cell after it starts
+        const int multiplicity =
+            start_multiplicity(basis.grid(), cell_after, direction);
+        const int lowest = std::max(degree - multiplicity + 1, 0);
+
         points = quadrature.points().middleRows(first, count);
         before.reinit(cell_before, points);
         after.reinit(cell_after, points);
-        differentiate_values(before, direction, degree);
-        differentiate_values(after, direction, degree);
 
         // Face weights, the quadrature weights times the measure of the face
         // through the map, which is continuous across it
@@ -928,7 +964,13 @@ void visit_ghost_faces(
         weights = quadrature.weights().segment(first, count);
         weights = weights.cwiseProduct(measures);
 
-        visit(cell_before, cell_after, before, after, weights, degree);
+        // The values of each cell, with its own polynomial, differentiated
+        // across the face at the same points
+        for (int order = lowest; order <= degree; ++order) {
+            differentiate_values(before, direction, order);
+            differentiate_values(after, direction, order);
+            visit(cell_before, cell_after, before, after, weights, order);
+        }
     }
 }
 
@@ -1142,9 +1184,8 @@ private:
  * @brief Basis of the field a ghost penalty extends, checked to suit it
  *
  * @throws std::invalid_argument If the faces are not coupled, if the map of
- *         the patch is not affine, if the field of the penalty is not one of
- *         the space, or if a knot vector of that field repeats an interior
- *         knot
+ *         the patch is not affine, or if the field of the penalty is not one
+ *         of the space
  */
 template<typename Basis, std::size_t n>
 const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
@@ -1162,7 +1203,8 @@ const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
         throw std::invalid_argument("Assembler: "
                                     "a ghost penalty needs an affine patch");
 
-    // The penalty extends one field, whose basis gives the degrees
+    // The penalty extends one field, whose basis gives the degrees and the
+    // multiplicities of the knots
     const std::size_t field = penalty.field(space.num_fields());
 
     if (field >= space.num_fields())
@@ -1170,16 +1212,7 @@ const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
                                     "a ghost penalty must act on a field of "
                                     "the space");
 
-    const Basis& basis = space.field(field).basis();
-
-    // A repeated knot of the field would let lower derivatives of its
-    // functions jump unpenalized
-    if (!simple_interior_knots(basis.grid()))
-        throw std::invalid_argument("Assembler: "
-                                    "a ghost penalty needs simple interior "
-                                    "knots");
-
-    return basis;
+    return space.field(field).basis();
 }
 
 /**
@@ -1641,10 +1674,10 @@ void Assembler<Basis, n>::assemble_tangent(
     visit_ghost_faces(
         patch_, space_, penalty.flags(), quadrature, basis,
         [&](int cell_before, int cell_after, const auto& before,
-            const auto& after, const auto& weights, int degree) {
+            const auto& after, const auto& weights, int order) {
             face_dofs(cell_before, cell_after, dofs, positions);
             entries.gather(dofs, positions, face_coefficients);
-            penalty.local_tangent(before, after, weights, degree,
+            penalty.local_tangent(before, after, weights, order,
                                   face_coefficients, local);
 
             fold_face(local, positions, std::ssize(dofs), folded);
@@ -1678,10 +1711,10 @@ void Assembler<Basis, n>::assemble_residual(
     visit_ghost_faces(
         patch_, space_, penalty.flags(), quadrature, basis,
         [&](int cell_before, int cell_after, const auto& before,
-            const auto& after, const auto& weights, int degree) {
+            const auto& after, const auto& weights, int order) {
             face_dofs(cell_before, cell_after, dofs, positions);
             entries.gather(dofs, positions, face_coefficients);
-            penalty.local_residual(before, after, weights, degree,
+            penalty.local_residual(before, after, weights, order,
                                    face_coefficients, local);
 
             fold_face(local, positions, std::ssize(dofs), folded);

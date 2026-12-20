@@ -504,10 +504,12 @@ public:
      *
      * On each face, the values of the cells before and after it, each with
      * its own polynomial, are differentiated across it at the same points,
-     * to the degree of the field of the penalty there. The patch maps the
+     * once per order that jumps there: p − r + 1 to p, with p the degree of
+     * the field of the penalty across the face and r the multiplicity of
+     * its knot there in the knot vector of that field. The patch maps the
      * weights of the quadrature, which measure the faces in parameter
-     * space, into face weights, and the local tangent couples the degrees of
-     * freedom of both cells
+     * space, into face weights, and the local tangent of each order couples
+     * the degrees of freedom of both cells
      *
      * @param penalty Ghost penalty whose local tangent is added
      * @param quadrature Quadrature over interior faces of the grid of the
@@ -516,8 +518,7 @@ public:
      *
      * @throws std::invalid_argument If the faces are not coupled, if the map
      *         of the patch is not affine, if the patch is not a B-spline one,
-     *         if the field of @p penalty is not one of the space, if a knot
-     *         vector of that field repeats an interior knot, if
+     *         if the field of @p penalty is not one of the space, if
      *         @p coefficients does not have one entry per unknown, or if the
      *         local matrices of @p penalty do not match the degrees of
      *         freedom of the space

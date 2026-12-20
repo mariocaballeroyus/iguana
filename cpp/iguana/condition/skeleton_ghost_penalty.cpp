@@ -60,7 +60,7 @@ void SkeletonGhostPenalty<Basis, n>::local_tangent(
     const Eigen::VectorX<Scalar>& weights, int order,
     const Eigen::VectorX<Scalar>&, Eigen::MatrixX<Scalar>& tangent) const
 {
-    // [[∂ₙᵖ T(N_i)]], jumps of the derivatives, after the face minus before
+    // [[∂ₙˡ T(N_i)]], jumps of the derivatives, after the face minus before
     Eigen::MatrixX<Scalar> before_trace;
     Eigen::MatrixX<Scalar> after_trace;
     trace_.local_trace(before, before_trace);
@@ -69,7 +69,7 @@ void SkeletonGhostPenalty<Basis, n>::local_tangent(
                                  before_trace.cols());
     jumps << -before_trace, after_trace;
 
-    // β, or β / ((p!)² (2p + 1)) normalized
+    // β, or β / ((l!)² (2l + 1)) normalized
     Scalar penalty = penalty_;
 
     if (normalized_) {
@@ -81,7 +81,7 @@ void SkeletonGhostPenalty<Basis, n>::local_tangent(
         penalty /= factorial * factorial * static_cast<Scalar>(2 * order + 1);
     }
 
-    // Penalty times h^(2p−1+s), with h the mean size of the two cells
+    // Penalty times h^(2l−1+s), with h the mean size of the two cells
     const Scalar exponent = static_cast<Scalar>(2 * order - 1 + scaling_);
     const Eigen::ArrayX<Scalar> sizes = (before.sizes() + after.sizes()) / 2;
     const Eigen::VectorX<Scalar> penalized =
@@ -93,8 +93,8 @@ void SkeletonGhostPenalty<Basis, n>::local_tangent(
     const Eigen::MatrixX<Scalar> reached =
         jumps(rows, Eigen::placeholders::all);
 
-    // K_ij = β ( [[∂ₙᵖ T(N_i)]], h^(2p−1+s) [[∂ₙᵖ T(N_j)]] )_Γ
-    //      ≈ Σ_q w_q β h_q^(2p−1+s) J_iq J_jq
+    // K_ij = β ( [[∂ₙˡ T(N_i)]], h^(2l−1+s) [[∂ₙˡ T(N_j)]] )_Γ
+    //      ≈ Σ_q w_q β h_q^(2l−1+s) J_iq J_jq
     tangent.setZero(jumps.rows(), jumps.rows());
     tangent(rows, rows) =
         reached * penalized.asDiagonal() * reached.transpose();

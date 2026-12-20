@@ -48,7 +48,7 @@ public:
      * The unknowns of an element may share one field, as its components, or
      * take a field each, so the field may depend on how many the space has.
      * A ghost penalty differentiates the values of this field and takes the
-     * degree of its basis
+     * degrees and the knots of its basis
      *
      * @param num_fields Number of fields of the space
      */
