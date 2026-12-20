@@ -230,21 +230,21 @@ void check_skeleton_data(bool couple_faces, const Eigen::VectorX<T>& data,
 
 /**
  * @brief Differentiates the values at the points of one face across it, to
- *        the order of the degree there
+ *        an order
  *
  * @throws std::invalid_argument If the patch is not a B-spline one, whose
  *         basis alone provides the derivatives
  */
 template<typename Basis, std::size_t n>
 void differentiate_values(ElementValues<Basis, n>& values,
-                          std::size_t direction)
+                          std::size_t direction, int order)
 {
     using Scalar = typename Basis::Scalar;
     constexpr std::size_t dim = Basis::dimension;
 
     if constexpr (std::same_as<Basis, TensorBSpline<Scalar, dim>>
                   || std::same_as<Basis, THBSpline<Scalar, dim>>) {
-        values.differentiate(direction);
+        values.differentiate(direction, order);
     }
     else if constexpr (std::same_as<Basis, TensorNURBS<Scalar, dim>>) {
         throw std::invalid_argument("Assembler: "
@@ -917,8 +917,8 @@ void visit_ghost_faces(
         points = quadrature.points().middleRows(first, count);
         before.reinit(cell_before, points);
         after.reinit(cell_after, points);
-        differentiate_values(before, direction);
-        differentiate_values(after, direction);
+        differentiate_values(before, direction, degree);
+        differentiate_values(after, direction, degree);
 
         // Face weights, the quadrature weights times the measure of the face
         // through the map, which is continuous across it

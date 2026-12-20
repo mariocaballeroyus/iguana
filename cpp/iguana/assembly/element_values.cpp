@@ -172,7 +172,8 @@ void ElementValues<Basis, n>::shift(
 }
 
 template<typename Basis, std::size_t n>
-void ElementValues<Basis, n>::differentiate(std::size_t direction)
+void ElementValues<Basis, n>::differentiate(std::size_t direction,
+                                            int order)
     requires std::same_as<Basis, TensorBSpline<Scalar, dim>>
              || std::same_as<Basis, THBSpline<Scalar, dim>>
 {
@@ -186,17 +187,17 @@ void ElementValues<Basis, n>::differentiate(std::size_t direction)
     Patch<Basis, n>::boundary_measure_on_element(tangents_, normals,
                                                  line_measures);
 
-    for (Field& field : fields_) {
-        const int degree = field.basis.degrees()[direction];
-        std::array<int, dim> orders{};
-        orders[direction] = degree;
+    // |J^-T e_k|^l, the same for every field
+    const Eigen::VectorX<Scalar> scales =
+        (line_measures.array() / measures_.array())
+            .pow(static_cast<Scalar>(order));
 
+    std::array<int, dim> orders{};
+    orders[direction] = order;
+
+    for (Field& field : fields_) {
         field.basis.deriv_on_element(element_, points_, orders,
                                      field.values);
-
-        const Eigen::VectorX<Scalar> scales =
-            (line_measures.array() / measures_.array())
-                .pow(static_cast<Scalar>(degree));
         field.values *= scales.asDiagonal();
     }
 }
