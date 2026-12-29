@@ -15,20 +15,11 @@
 #include "iguana/basis/tensor_bspline.hpp"
 #include "iguana/basis/tensor_nurbs.hpp"
 #include "iguana/basis/thb_spline.hpp"
+#include "iguana/geometry/point_matrix.hpp"
 #include "iguana/grid/hierarchical_grid.hpp"
 
 namespace iguana
 {
-
-/**
- * @brief Matrix of points in physical space, one per row. The storage is
- *        row-major, so that a point is contiguous
- *
- * @tparam T Floating-point type of the coordinates
- * @tparam n Dimension of the physical space
- */
-template<std::floating_point T, std::size_t n>
-using PointMatrix = Eigen::Matrix<T, Eigen::Dynamic, n, Eigen::RowMajor>;
 
 /**
  * @brief Spline patch, a map from the parameter box into physical space

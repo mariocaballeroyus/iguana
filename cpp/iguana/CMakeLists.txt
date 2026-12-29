@@ -20,6 +20,7 @@ add_library(iguana
     geometry/boundary_projection.cpp
     geometry/directional_derivs.cpp
     geometry/field_interpolation.cpp
+    geometry/mapping_disk.cpp
     geometry/patch.cpp
     quadrature/box_rule.cpp
     quadrature/gauss_legendre/gauss_legendre.cpp
