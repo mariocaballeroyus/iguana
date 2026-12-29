@@ -9,12 +9,14 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <optional>
 
 #include <Eigen/Core>
 
 #include "iguana/basis/tensor_bspline.hpp"
 #include "iguana/basis/tensor_nurbs.hpp"
 #include "iguana/basis/thb_spline.hpp"
+#include "iguana/geometry/mapping_disk.hpp"
 #include "iguana/geometry/point_matrix.hpp"
 #include "iguana/grid/hierarchical_grid.hpp"
 
@@ -27,7 +29,9 @@ namespace iguana
  * The patch pairs a basis with one control point per basis function, so that
  * a parameter maps to physical space. A physical space of more dimensions
  * than parametric directions makes the patch a curve or surface in it, such
- * as a shell, and one of as many a domain, such as a planar region
+ * as a shell, and one of as many a domain, such as a planar region. A planar
+ * region may take its map in closed form instead, such as that of a disk,
+ * its basis then giving the elements and the default space alone
  *
  * @tparam Basis Basis of the map, TensorBSpline, TensorNURBS or the
  *         hierarchical THBSpline
@@ -61,18 +65,87 @@ public:
      */
     Patch(Basis basis, PointMatrix<Scalar, n> coefficients);
 
-    /// @brief Basis of the map
+    /**
+     * @brief Constructs a planar patch mapped onto a disk in closed form,
+     *        without control points
+     *
+     * @param basis Tensor-product basis on the unit parameter square, which
+     *        gives the elements
+     * @param disk Map of the parameter square onto the disk
+     *
+     * @throws std::invalid_argument If the parametric domain of the basis is
+     *         not the unit square
+     */
+    Patch(Basis basis, MappingDisk<Scalar> disk)
+        requires (dim == 2 && n == 2);
+
+    /// @brief Basis of the patch, that of its map when it has control
+    ///        points
     constexpr const Basis& basis() const noexcept
     { return basis_; }
+
+    /// @brief Whether the map is given by control points rather than in
+    ///        closed form
+    constexpr bool has_control_points() const noexcept
+    { return !disk_; }
 
     /**
      * @brief Control points, of size (num_functions,n)
      *
-     * @pre The patch outlives any reference taken to them, which a binding
-     *      may expose without copying
+     * @pre The patch has control points, and it outlives any reference
+     *      taken to them, which a binding may expose without copying
      */
     constexpr const PointMatrix<Scalar, n>& coefficients() const noexcept
     { return coefficients_; }
+
+    /**
+     * @brief Positions in physical space of points of an element
+     *
+     * @param element Element index, in the numbering of the grid of the
+     *        basis
+     * @param points Parameters of the points, with size (num_points,dim)
+     * @param positions Output buffer of size (num_points,n), resized if its
+     *        shape changes
+     *
+     * @pre Every point lies inside the element
+     */
+    void position_on_element(int element,
+                             const Eigen::MatrixX<Scalar>& points,
+                             PointMatrix<Scalar, n>& positions) const;
+
+    /**
+     * @brief Tangents of the patch at points of an element, the columns of
+     *        the Jacobian of the map
+     *
+     * @param element Element index, in the numbering of the grid of the
+     *        basis
+     * @param points Parameters of the points, with size (num_points,dim)
+     * @param tangents Output with one buffer per direction, each of size
+     *        (num_points,n), resized if its shape changes
+     *
+     * @pre Every point lies inside the element
+     */
+    void tangent_on_element(
+        int element, const Eigen::MatrixX<Scalar>& points,
+        std::array<PointMatrix<Scalar, n>, dim>& tangents) const;
+
+    /**
+     * @brief Second derivatives of the map at points of an element, along
+     *        each pair of parametric directions, in the order of
+     *        hess_on_element()
+     *
+     * @param element Element index, in the numbering of the grid of the
+     *        basis
+     * @param points Parameters of the points, with size (num_points,dim)
+     * @param second_tangents Output with one buffer per pair, each of size
+     *        (num_points,n), resized if its shape changes
+     *
+     * @pre Every point lies inside the element
+     */
+    void second_tangent_on_element(
+        int element, const Eigen::MatrixX<Scalar>& points,
+        std::array<PointMatrix<Scalar, n>, dim * (dim + 1) / 2>&
+            second_tangents) const;
 
     /**
      * @brief Position of points of an element in physical space
@@ -88,8 +161,8 @@ public:
      * @param positions Output buffer of size (num_points,n), resized if its
      *        shape changes
      *
-     * @pre @p actives and @p values come from the same element. It is not
-     *      checked
+     * @pre The patch has control points, and @p actives and @p values come
+     *      from the same element. It is not checked
      */
     void position_on_element(const Eigen::VectorXi& actives,
                              const Eigen::MatrixX<Scalar>& values,
@@ -109,8 +182,8 @@ public:
      * @param tangents Output with one buffer per direction, each of size
      *        (num_points,n), resized if its shape changes
      *
-     * @pre @p actives and @p gradients come from the same element. It is not
-     *      checked
+     * @pre The patch has control points, and @p actives and @p gradients
+     *      come from the same element. It is not checked
      */
     void tangent_on_element(
         const Eigen::VectorXi& actives,
@@ -133,8 +206,8 @@ public:
      * @param second_tangents Output with one buffer per pair, each of size
      *        (num_points,n), resized if its shape changes
      *
-     * @pre @p actives and @p hessians come from the same element. It is not
-     *      checked
+     * @pre The patch has control points, and @p actives and @p hessians
+     *      come from the same element. It is not checked
      */
     void second_tangent_on_element(
         const Eigen::VectorXi& actives,
@@ -279,7 +352,8 @@ public:
      *
      * B-splines reproduce the identity with their Greville abscissae, so the
      * map is affine exactly when each control point is the affine image of
-     * its Greville point and, for NURBS, the weights are equal
+     * its Greville point and, for NURBS, the weights are equal. The map of a
+     * disk is not affine
      */
     constexpr bool is_affine() const noexcept
     { return affine_; }
@@ -297,15 +371,16 @@ public:
     /**
      * @brief Parameters of points in physical space, by inverting the map
      *
-     * Only affine maps are inverted so far, such as an axis-aligned, rotated
-     * or sheared rectangle or box. Points outside the patch get parameters
-     * outside its box
+     * Affine maps, such as an axis-aligned, rotated or sheared rectangle or
+     * box, and the map of a disk are inverted, in closed form. Points
+     * outside the patch get parameters outside its box
      *
      * @param points Points in physical space, one per row
      * @param parameters Output buffer of size (num_points,dim), one row of
      *        parameters per point, resized if its shape changes
      *
-     * @throws std::invalid_argument If the map is not affine
+     * @throws std::invalid_argument If the map is neither affine nor that
+     *         of a disk
      *
      * @pre The map is invertible, as that of any patch that is not
      *      collapsed
@@ -318,8 +393,12 @@ private:
     /// @brief Basis of the map
     Basis basis_;
 
-    /// @brief Control points, one row per basis function
+    /// @brief Control points, one row per basis function, none for a map
+    ///        in closed form
     PointMatrix<Scalar, n> coefficients_;
+
+    /// @brief Map of a disk, for a planar patch without control points
+    std::optional<MappingDisk<Scalar>> disk_;
 
     /// @brief Whether the map is affine
     bool affine_;
@@ -345,8 +424,8 @@ private:
  *        patch
  * @return Patch on the hierarchical basis of the degrees of @p patch
  *
- * @throws std::invalid_argument If the coarse knot vectors of the grid are
- *         not those of the patch
+ * @throws std::invalid_argument If the patch has no control points, or if
+ *         the coarse knot vectors of the grid are not those of the patch
  */
 template<std::floating_point T, std::size_t d, std::size_t n>
 Patch<THBSpline<T, d>, n> refine(const Patch<TensorBSpline<T, d>, n>& patch,
