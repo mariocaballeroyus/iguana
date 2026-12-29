@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -208,11 +209,18 @@ Patch<TensorNURBS<double, d - 1>, n> isopatch(
  *
  * @return Patches pinned in each direction in turn, at its knot lines in
  *         increasing order, of the kind isopatch() gives
+ *
+ * @throws std::invalid_argument If the patch has no control points
  */
 template<typename Basis, std::size_t n>
 auto isopatches(const Patch<Basis, n>& patch)
     -> std::vector<decltype(isopatch(patch, 0, 0))>
 {
+    if (!patch.has_control_points())
+        throw std::invalid_argument("Patch: "
+                                    "a patch without control points has no "
+                                    "isocurves");
+
     std::vector<decltype(isopatch(patch, 0, 0))> result;
 
     for (std::size_t direction = 0; direction < Basis::dimension;
@@ -259,10 +267,18 @@ void patch(py::module_& module)
         .def_property_readonly("coefficients",
                                &PlanarCurvePatch::coefficients);
 
+    py::class_<MappingDisk<double>>(module, "MappingDisk")
+        .def(py::init<const Eigen::Vector2d&, double>(), py::arg("centre"),
+             py::arg("radius"));
+
     py::class_<PlanarPatch>(module, "PlanarPatch")
         .def(py::init<TensorBSpline<double, 2>, PointMatrix<double, 2>>(),
              py::arg("basis"), py::arg("coefficients"))
+        .def(py::init<TensorBSpline<double, 2>, MappingDisk<double>>(),
+             py::arg("basis"), py::arg("disk"))
         .def_property_readonly("basis", &PlanarPatch::basis)
+        .def_property_readonly("has_control_points",
+                               &PlanarPatch::has_control_points)
         .def_property_readonly("coefficients", &PlanarPatch::coefficients)
         .def("isocurves", &isopatches<TensorBSpline<double, 2>, 2>)
         .def("invert_points", &invert_points<TensorBSpline<double, 2>, 2>,
@@ -314,6 +330,8 @@ void patch(py::module_& module)
 
     py::class_<THBPlanarPatch>(module, "THBPlanarPatch")
         .def_property_readonly("basis", &THBPlanarPatch::basis)
+        .def_property_readonly("has_control_points",
+                               &THBPlanarPatch::has_control_points)
         .def_property_readonly("coefficients",
                                &THBPlanarPatch::coefficients)
         .def("invert_points", &invert_points<THBSpline<double, 2>, 2>,
