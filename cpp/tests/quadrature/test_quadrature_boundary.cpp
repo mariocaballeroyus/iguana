@@ -11,6 +11,7 @@
 #include <numbers>
 #include <vector>
 
+#include <Eigen/Geometry>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -98,6 +99,41 @@ Face circle(const Eigen::RowVector2d& center)
         2, {0., 0., 0., .25, .25, .5, .5, .75, .75, 1., 1., 1.})});
 
     return {TensorNURBS<double, 1>(bspline, weights), points};
+}
+
+/// @brief Map of the disk of radius 1.5 about (0.3, -0.2) on nine by nine
+///        quadratic elements of the unit square
+iguana::Patch<TensorBSpline<double, 2>, 2> disk()
+{
+    std::vector<double> knots{0., 0., 0.};
+
+    for (int element = 1; element < 9; ++element)
+        knots.push_back(element / 9.);
+
+    knots.insert(knots.end(), {1., 1., 1.});
+
+    const BSpline<double> along(2, knots);
+
+    return {TensorBSpline<double, 2>({along, along}),
+            iguana::MappingDisk<double>({.3, -.2}, 1.5)};
+}
+
+/// @brief Corners of the square of side 0.9 turned by 0.3 about
+///        (0.45, -0.1) inside the disk, counterclockwise from the lowest
+std::array<Eigen::RowVector2d, 4> turned_corners()
+{
+    const Eigen::Rotation2Dd turn(.3);
+    const std::array<Eigen::Vector2d, 4> unit{
+        Eigen::Vector2d(-1., -1.), Eigen::Vector2d(1., -1.),
+        Eigen::Vector2d(1., 1.), Eigen::Vector2d(-1., 1.)};
+    std::array<Eigen::RowVector2d, 4> corners;
+
+    for (std::size_t corner = 0; corner < 4; ++corner)
+        corners[corner] =
+            (Eigen::Vector2d(.45, -.1) + .45 * (turn * unit[corner]))
+                .transpose();
+
+    return corners;
 }
 
 } // namespace
@@ -274,6 +310,56 @@ TEST_CASE("Each point keeps its parameter on its face",
 
         REQUIRE(on_cells.parameters()(point)
                 == on_cells.points()(point, along));
+    }
+}
+
+TEST_CASE("On the map of a disk, the points pulled back give the length, "
+          "the area and the normals of the faces in the plane",
+          "[quadrature_boundary]")
+{
+    const Region patch = disk();
+    const std::array<Eigen::RowVector2d, 4> corners = turned_corners();
+    std::vector<Face> faces;
+
+    for (std::size_t side = 0; side < 4; ++side)
+        faces.push_back(segment(corners[side], corners[(side + 1) % 4]));
+
+    const Embedded embedded(patch, Boundary<double, 2>(faces, {1, 1, 1, 1}));
+    const Quadrature quadrature(embedded, Gauss(3));
+
+    // Weights and normals in the plane through the map, by Nanson's formula
+    const iguana::MappingDisk<double>& map = *patch.disk();
+    std::array<PointMatrix<double, 2>, 2> tangents;
+    Eigen::VectorXd measures;
+    PointMatrix<double, 2> normals;
+    PointMatrix<double, 2> positions;
+    map.tangents(quadrature.points(), tangents);
+    map.positions(quadrature.points(), positions);
+    Region::boundary_measure_on_element(tangents, quadrature.normals(),
+                                        measures);
+    Region::physical_normal_on_element(tangents, quadrature.normals(),
+                                       normals);
+    const Eigen::VectorXd weights =
+        quadrature.weights().cwiseProduct(measures);
+
+    // The perimeter and, by the divergence theorem, the area of the square
+    const Eigen::RowVector2d centre(.45, -.1);
+    const Eigen::VectorXd flux =
+        (positions.rowwise() - centre).cwiseProduct(normals).rowwise().sum();
+
+    REQUIRE_THAT(weights.sum(), WithinAbs(3.6, 1e-13));
+    REQUIRE_THAT(flux.dot(weights) / 2., WithinAbs(.81, 1e-13));
+
+    // Each normal is that of its side, out of the square
+    for (int point = 0; point < quadrature.num_points(); ++point) {
+        const std::size_t side =
+            static_cast<std::size_t>(quadrature.faces()(point));
+        const Eigen::RowVector2d along =
+            corners[(side + 1) % 4] - corners[side];
+        const Eigen::RowVector2d outward =
+            Eigen::RowVector2d(along(1), -along(0)).normalized();
+
+        REQUIRE((normals.row(point) - outward).norm() < 1e-14);
     }
 }
 

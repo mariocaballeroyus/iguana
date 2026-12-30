@@ -1001,6 +1001,63 @@ def test_stokes_flow_inside_the_walls_of_a_disk():
     assert np.abs((p - p.mean()) - (exact - exact.mean())).max() < 2e-2
 
 
+def test_couette_flow_around_a_cylinder_inside_a_disk():
+    """A cylinder of radius 0.4 turning at unit speed inside the walls of
+    the unit disk drives Couette's flow u_θ = A r + B / r between them, by
+    the generalized shifted boundary method with the velocity mapped by
+    Piola: multipliers across the faces where the volume fractions jump,
+    and ghost penalties extending the velocity and the pressure into the
+    cylinder, where the flow does not continue smoothly. The velocity stays
+    divergence-free and follows the flow to the accuracy of the cells."""
+    patch = iguana.create_disk(1., (16, 16))
+    radius = .4
+    corner = np.sqrt(.5)
+    points = np.array([[1., 0.], [1., 1.], [0., 1.], [-1., 1.], [-1., 0.],
+                       [-1., -1.], [0., -1.], [1., -1.], [1., 0.]])
+
+    # Clockwise, as an obstacle whose domain is the region around it
+    cylinder = Boundary([iguana.create_curve(
+        degree=2, knots=[0., 0., 0., .25, .25, .5, .5, .75, .75, 1., 1., 1.],
+        control_points=radius * points[::-1],
+        weights=[1., corner, 1., corner, 1., corner, 1., corner, 1.])])
+    cell_types, fractions = classify_cells(patch, cylinder)
+    space = MixedFunctionSpace.divergence_conforming(patch, piola=True)
+    element = StokesElement(1.)
+
+    quadrature = QuadratureDomain(patch, cell_types)
+
+    for cell_type in (CellType.inside, CellType.cut, CellType.outside):
+        quadrature.fill_gauss_legendre(cell_type, 4)
+
+    def turning(points):
+        return np.column_stack([-points[:, 1], points[:, 0]])
+
+    condition = SkeletonMultiplierCondition(element.u, patch, cell_types,
+                                            cylinder, turning, 40.)
+    ghosts = [GhostPenalty(element.u, patch, cell_types, .1,
+                           normalized=True),
+              MixedGhostPenalty(element, patch, cell_types, .1)]
+    solution = LinearProblem(
+        element, space, quadrature, np.zeros((quadrature.num_points, 2)),
+        cell_weights=fractions, conditions=[condition],
+        stabilizations=ghosts, walls=True, pressure_reference=(.7, 0.),
+        petsc_options_prefix='couette_').solve()
+
+    # Points on circles between the cylinder and the wall
+    angles = np.linspace(0., 2. * np.pi, 48, endpoint=False)
+    points = np.concatenate([
+        r * np.column_stack([np.cos(angles), np.sin(angles)])
+        for r in (.45, .6, .75, .9)])
+    r = np.linalg.norm(points, axis=1, keepdims=True)
+    a = -radius ** 2 / (1. - radius ** 2)
+    b = radius ** 2 / (1. - radius ** 2)
+
+    assert np.abs(trace_at_points(element.u, space, solution, points)
+                  - (a + b / r ** 2) * turning(points)).max() < 2e-2
+    assert np.abs(divergence_at_points(element.u, space, solution,
+                                       points)).max() < 1e-10
+
+
 def test_piola_spaces_take_the_galerkin_fluid_alone():
     """A velocity mapped by Piola is assembled by the Galerkin Stokes and
     Navier-Stokes elements alone, and refuses conditions shifted with the
