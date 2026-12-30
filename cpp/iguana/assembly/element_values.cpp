@@ -168,6 +168,17 @@ void ElementValues<Basis, n>::shift(const Eigen::MatrixX<Scalar>& shifts,
         field.basis.taylor_on_element(element_, points_, shifts, order,
                                       field.values);
     }
+
+    // The series gives the fields at the shifted points, where the map
+    // takes them to the velocity and the pressure
+    if constexpr (dim == n) {
+        if (piola_) {
+            const Eigen::MatrixX<Scalar> shifted = points_ + shifts;
+            std::array<PointMatrix<Scalar, n>, dim> tangents;
+            patch_.tangent_on_element(element_, shifted, tangents);
+            map_values(tangents);
+        }
+    }
 }
 
 template<typename Basis, std::size_t n>
@@ -278,27 +289,68 @@ void ElementValues<Basis, n>::evaluate(Field& field, int element,
 }
 
 template<typename Basis, std::size_t n>
-void ElementValues<Basis, n>::map_velocity() requires (dim == n)
+void ElementValues<Basis, n>::map_values(
+    const std::array<PointMatrix<Scalar, n>, dim>& tangents)
+    requires (dim == n)
 {
-    const bool gradients =
-        flags_.physical_gradients || flags_.physical_hessians;
     const Eigen::Index num_points = points_.rows();
     Eigen::Index num_velocity = 0;
 
     for (std::size_t field = 0; field < n; ++field)
         num_velocity += fields_[field].values.rows();
 
-    for (std::size_t c = 0; c < n; ++c) {
+    for (std::size_t c = 0; c < n; ++c)
         velocity_values_[c].resize(num_velocity, num_points);
 
-        if (gradients) {
+    pressure_values_.resize(fields_[n].values.rows(), num_points);
+
+    for (Eigen::Index point = 0; point < num_points; ++point) {
+        Eigen::Matrix<Scalar, n, n> jacobian;
+
+        for (std::size_t direction = 0; direction < n; ++direction)
+            jacobian.col(direction) =
+                tangents[direction].row(point).transpose();
+
+        const Scalar determinant = jacobian.determinant();
+        const Eigen::Matrix<Scalar, n, n> piola = jacobian / determinant;
+
+        // The functions of the velocity fields, field after field
+        Eigen::Index row = 0;
+
+        for (std::size_t a = 0; a < n; ++a) {
+            const Eigen::MatrixX<Scalar>& values = fields_[a].values;
+            const Eigen::Index rows = values.rows();
+
+            for (std::size_t c = 0; c < n; ++c)
+                velocity_values_[c].block(row, point, rows, 1) =
+                    piola(c, a) * values.col(point);
+
+            row += rows;
+        }
+
+        pressure_values_.col(point) =
+            fields_[n].values.col(point) / determinant;
+    }
+}
+
+template<typename Basis, std::size_t n>
+void ElementValues<Basis, n>::map_velocity() requires (dim == n)
+{
+    map_values(tangents_);
+
+    const bool gradients =
+        flags_.physical_gradients || flags_.physical_hessians;
+    const Eigen::Index num_points = points_.rows();
+    const Eigen::Index num_velocity = velocity_values_[0].rows();
+
+    if (gradients) {
+        for (std::size_t c = 0; c < n; ++c) {
             for (std::size_t m = 0; m < n; ++m)
                 velocity_gradients_[c][m].resize(num_velocity, num_points);
         }
     }
 
     velocity_divergences_.resize(num_velocity, num_points);
-    pressure_values_.resize(fields_[n].values.rows(), num_points);
 
     for (Eigen::Index point = 0; point < num_points; ++point) {
         Eigen::Matrix<Scalar, n, n> jacobian;
@@ -339,10 +391,6 @@ void ElementValues<Basis, n>::map_velocity() requires (dim == n)
             const Field& field = fields_[a];
             const Eigen::Index rows = field.values.rows();
 
-            for (std::size_t c = 0; c < n; ++c)
-                velocity_values_[c].block(row, point, rows, 1) =
-                    piola(c, a) * field.values.col(point);
-
             velocity_divergences_.block(row, point, rows, 1) =
                 field.gradients[a].col(point) / determinant;
 
@@ -366,9 +414,6 @@ void ElementValues<Basis, n>::map_velocity() requires (dim == n)
 
             row += rows;
         }
-
-        pressure_values_.col(point) =
-            fields_[n].values.col(point) / determinant;
     }
 }
 

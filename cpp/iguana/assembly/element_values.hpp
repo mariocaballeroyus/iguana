@@ -172,16 +172,21 @@ public:
      *        order
      *
      * This is how the shifted boundary method expands the functions of a
-     * surrogate point towards the true boundary. The gradients, tangents,
-     * measures and physical gradients and Hessians stay at the points, where
-     * the surrogate boundary is measured
+     * surrogate point towards the true boundary. On a space whose velocity
+     * Piola maps, the mapped velocity and pressure functions follow, with
+     * the map at the shifted points, where the series gives the fields. The
+     * gradients, tangents, measures, physical gradients and Hessians, and
+     * the gradients and divergences of a mapped velocity stay at the
+     * points, where the surrogate boundary is measured
      *
      * @param shifts Shift of each point in parameter space, with size
      *        (num_points, dim)
      * @param order Highest total order of the derivatives kept
      *
      * @pre reinit() was called, @p shifts has one row per point of it, and
-     *      @p order is non-negative
+     *      @p order is non-negative. On a space whose velocity Piola maps,
+     *      the map is affine or in closed form, so that the patch gives it
+     *      at the shifted points
      */
     void shift(const Eigen::MatrixX<Scalar>& shifts, int order)
         requires std::same_as<Basis, TensorBSpline<Scalar, dim>>
@@ -213,8 +218,8 @@ public:
      * @param center Point the series expands about
      *
      * @pre reinit() was called, @p shifts, @p weights and every set of
-     *      @p coupled have one row per point of it, and @p order is
-     *      non-negative
+     *      @p coupled have one row per point of it, @p order is
+     *      non-negative, and the space does not map its velocity by Piola
      */
     void shift(const Eigen::MatrixX<Scalar>& shifts,
                const Eigen::MatrixX<Scalar>& weights,
@@ -517,9 +522,21 @@ private:
     { return flags_.physical_hessians
              || (piola_ && flags_.physical_gradients); }
 
+    /**
+     * @brief Fills the velocity functions mapped by Piola and the pressure
+     *        functions divided by det J, from the values of the fields and
+     *        the Jacobian of the map given by its tangents
+     *
+     * @param tangents Tangents of the map at the points, one buffer of size
+     *        (num_points, n) per direction
+     */
+    void map_values(const std::array<PointMatrix<Scalar, n>, dim>& tangents)
+        requires (dim == n);
+
     /// @brief Fills the velocity functions mapped by Piola and the pressure
-    ///        functions divided by det J, from the fields and the map at the
-    ///        points
+    ///        functions divided by det J, then the divergences and, when
+    ///        flagged, the gradients of the velocity functions, from the
+    ///        fields and the map at the points
     void map_velocity() requires (dim == n);
 
     /// @brief Patch that maps the points

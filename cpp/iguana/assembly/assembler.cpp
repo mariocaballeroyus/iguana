@@ -770,17 +770,18 @@ void visit_cells(
  * @brief Checks that a projection, if any, may shift the values of a space
  *
  * @throws std::invalid_argument If the projection would shift the values of
- *         a space whose velocity Piola maps, whose series would need the map
- *         at the closest points
+ *         a space whose velocity Piola maps by a series rewritten with an
+ *         equation, whose terms would need the derivatives of the map
  */
 template<typename Basis>
 void check_shift(const MixedFunctionSpace<Basis>& space,
                  const BoundaryProjection<typename Basis::Scalar>* projection)
 {
-    if (projection != nullptr && space.piola())
+    if (projection != nullptr && space.piola()
+        && projection->shift_weights.size() > 0)
         throw std::invalid_argument("Assembler: "
-                                    "a shifted condition needs a velocity "
-                                    "mapped component-wise");
+                                    "a shift rewritten with an equation "
+                                    "needs a velocity mapped component-wise");
 }
 
 /**

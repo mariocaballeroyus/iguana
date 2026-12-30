@@ -456,7 +456,7 @@ public:
      *         of one row per point and one column per multi-index when it
      *         has them, with further weights of their size alone, if the
      *         patch is not a B-spline one, or if the space maps its velocity
-     *         by Piola
+     *         by Piola and @p projection has shift weights
      *
      * @pre As for the tangent of a condition, and @p projection was computed
      *      from the points of @p quadrature through the patch
@@ -757,7 +757,7 @@ public:
      *         weights of one row per point and one column per multi-index
      *         when it has them, with further weights of their size alone,
      *         if the patch is not a B-spline one, or if the space maps its
-     *         velocity by Piola
+     *         velocity by Piola and @p projection has shift weights
      *
      * @pre As for the tangent of a skeleton condition, and @p projection was
      *      computed from the points of @p quadrature through the patch
@@ -868,8 +868,9 @@ public:
      * @throws std::invalid_argument If the faces are not coupled, if
      *         @p condition was not given at construction, if the projection
      *         of @p condition does not have one distance vector per point of
-     *         its quadrature, if the space maps its velocity by Piola, or if
-     *         @p cell_weights does not have one value per element of the grid
+     *         its quadrature, or shift weights when the space maps its
+     *         velocity by Piola, or if @p cell_weights does not have one
+     *         value per element of the grid
      *
      * @pre The quadrature of @p condition is built on the grid of the basis,
      *      and every cell of a face across which the weights jump has its
