@@ -9,12 +9,14 @@
 #include <concepts>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include <Eigen/Core>
 
 #include "iguana/geometry/boundary.hpp"
+#include "iguana/geometry/mapping_disk.hpp"
 #include "iguana/geometry/patch.hpp"
 #include "iguana/grid/tensor_grid.hpp"
 
@@ -34,6 +36,11 @@ namespace iguana
  * lying on a knot line goes to the element opposite its normal, and parts
  * outside the grid are left out. The faces pulled back keep the parameters
  * of those given, so that a piece is the same stretch of either
+ *
+ * On the map of a disk, which no NURBS pulls back, the faces stay in
+ * physical space. They are divided where they cross the images of the knot
+ * lines, as divide_curve() finds them, and their points are pulled back one
+ * by one through the inverse of the map, which the boundary keeps
  *
  * @tparam T Floating-point type
  * @tparam d Number of parametric directions, two
@@ -82,20 +89,28 @@ public:
      * @param patch Patch whose grid divides the boundary
      * @param boundary Boundary in the physical space of the patch
      *
-     * @throws std::invalid_argument If the map of the patch is not affine,
-     *         or if the knot vector of a face is not clamped
+     * @throws std::invalid_argument If the map of the patch is neither
+     *         affine nor that of a disk, or if the knot vector of a face is
+     *         not clamped
      *
-     * @pre No face runs back and forth along a knot line
+     * @pre No face runs back and forth along a knot line, nor along the
+     *      image of one on the map of a disk
      */
     template<typename Basis>
         requires (Basis::dimension == d)
     EmbeddedBoundary(const Patch<Basis, d>& patch,
                      const Boundary<T, d>& boundary);
 
-    /// @brief Boundary in the parameter space of the grid, whose faces the
-    ///        pieces refer to by index and parameter
+    /// @brief Boundary in the parameter space of the grid, or in physical
+    ///        space on the map of a disk, whose faces the pieces refer to by
+    ///        index and parameter
     constexpr const Boundary<T, d>& boundary() const noexcept
     { return boundary_; }
+
+    /// @brief Map of the disk through whose inverse the points of the faces
+    ///        are pulled back, empty when the faces are pulled back whole
+    constexpr const std::optional<MappingDisk<T>>& disk() const noexcept
+    { return disk_; }
 
     /// @brief Number of elements of the grid
     constexpr int num_elements() const noexcept
@@ -122,8 +137,12 @@ public:
     }
 
 private:
-    /// @brief Boundary in the parameter space of the grid
+    /// @brief Boundary in the parameter space of the grid, or in physical
+    ///        space on the map of a disk
     Boundary<T, d> boundary_;
+
+    /// @brief Map of the disk the points are pulled back through, if any
+    std::optional<MappingDisk<T>> disk_;
 
     /// @brief First piece of each element, followed by the number of pieces
     Eigen::VectorXi offsets_;

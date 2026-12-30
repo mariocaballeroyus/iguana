@@ -66,6 +66,11 @@ Eigen::VectorX<typename Basis::Scalar> volume_fractions(
 {
     using T = typename Basis::Scalar;
 
+    // The fractions in parameter space are physical on an affine map alone
+    if (!patch.is_affine())
+        throw std::invalid_argument("volume_fractions: "
+                                    "the map of the patch must be affine");
+
     const EmbeddedBoundary<T, 2> embedded(patch, boundary);
     const QuadratureBoundary<T, 2> quadrature(embedded,
                                               GaussLegendre<T, 1>(8));
