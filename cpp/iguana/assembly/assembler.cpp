@@ -739,7 +739,7 @@ void visit_cells(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> values(patch, space.bases(), flags);
+    ElementValues<Basis, n> values(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::VectorX<Scalar> weights;
 
@@ -767,6 +767,23 @@ void visit_cells(
 }
 
 /**
+ * @brief Checks that a projection, if any, may shift the values of a space
+ *
+ * @throws std::invalid_argument If the projection would shift the values of
+ *         a space whose velocity Piola maps, whose series would need the map
+ *         at the closest points
+ */
+template<typename Basis>
+void check_shift(const MixedFunctionSpace<Basis>& space,
+                 const BoundaryProjection<typename Basis::Scalar>* projection)
+{
+    if (projection != nullptr && space.piola())
+        throw std::invalid_argument("Assembler: "
+                                    "a shifted condition needs a velocity "
+                                    "mapped component-wise");
+}
+
+/**
  * @brief Visits the cells of a boundary quadrature, with the values at
  *        their points, expanded along a projection when one is given, and
  *        the boundary weights and physical normals there
@@ -786,8 +803,10 @@ void visit_boundary_cells(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> values(patch, space.bases(), flags);
-    ElementValues<Basis, n> shifted_values(patch, space.bases(), flags);
+    check_shift(space, projection);
+
+    ElementValues<Basis, n> values(patch, space, flags);
+    ElementValues<Basis, n> shifted_values(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -852,10 +871,12 @@ void visit_jump_faces(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
-    ElementValues<Basis, n> shifted_before(patch, space.bases(), flags);
-    ElementValues<Basis, n> shifted_after(patch, space.bases(), flags);
+    check_shift(space, projection);
+
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
+    ElementValues<Basis, n> shifted_before(patch, space, flags);
+    ElementValues<Basis, n> shifted_after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -931,8 +952,8 @@ void visit_ghost_faces(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -995,8 +1016,8 @@ void visit_mixed_ghost_faces(
     using Scalar = typename Basis::Scalar;
     constexpr std::size_t dim = Basis::dimension;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -1070,10 +1091,10 @@ void visit_ghost_patches(
     for (int index = 0; index < cells.num_elements(); ++index)
         held[static_cast<std::size_t>(cells.elements()(index))] = index;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after_in_before(patch, space.bases(), flags);
-    ElementValues<Basis, n> before_in_after(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after_in_before(patch, space, flags);
+    ElementValues<Basis, n> before_in_after(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::VectorX<Scalar> weights_before;
     Eigen::VectorX<Scalar> weights_after;
@@ -1184,8 +1205,8 @@ private:
  * @brief Basis of the field a ghost penalty extends, checked to suit it
  *
  * @throws std::invalid_argument If the faces are not coupled, if the map of
- *         the patch is not affine, or if the field of the penalty is not one
- *         of the space
+ *         the patch is not affine, if the space maps its velocity by Piola,
+ *         or if the field of the penalty is not one of the space
  */
 template<typename Basis, std::size_t n>
 const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
@@ -1196,6 +1217,12 @@ const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
     if (!couple_faces)
         throw std::invalid_argument("Assembler: "
                                     "a ghost penalty needs the faces coupled");
+
+    // The jumps of a velocity mapped by Piola involve the map across faces
+    if (space.piola())
+        throw std::invalid_argument("Assembler: "
+                                    "a ghost penalty needs a velocity mapped "
+                                    "component-wise");
 
     // Only on an affine map do the jumps of the derivatives across the knot
     // lines give those of the physical normal derivatives
@@ -1218,8 +1245,9 @@ const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
 /**
  * @brief Checks that a volume ghost penalty suits the assembly
  *
- * @throws std::invalid_argument If the faces are not coupled, or if the
- *         field of the penalty is not one of the space
+ * @throws std::invalid_argument If the faces are not coupled, if the space
+ *         maps its velocity by Piola, or if the field of the penalty is not
+ *         one of the space
  */
 template<typename Basis, std::size_t n>
 void check_volume_ghost(bool couple_faces,
@@ -1230,6 +1258,11 @@ void check_volume_ghost(bool couple_faces,
     if (!couple_faces)
         throw std::invalid_argument("Assembler: "
                                     "a ghost penalty needs the faces coupled");
+
+    if (space.piola())
+        throw std::invalid_argument("Assembler: "
+                                    "a ghost penalty needs a velocity mapped "
+                                    "component-wise");
 
     if (penalty.field(space.num_fields()) >= space.num_fields())
         throw std::invalid_argument("Assembler: "
@@ -1253,6 +1286,11 @@ const Basis& mixed_ghost_basis(bool couple_faces,
     if (!couple_faces)
         throw std::invalid_argument("Assembler: "
                                     "a ghost penalty needs the faces coupled");
+
+    if (space.piola())
+        throw std::invalid_argument("Assembler: "
+                                    "a ghost penalty needs a velocity mapped "
+                                    "component-wise");
 
     // On a diagonal map the derivatives along the directions add up into
     // the physical divergence, the map fitted to the control points within

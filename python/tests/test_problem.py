@@ -956,6 +956,42 @@ def test_invalid_navier_stokes():
                                  source=lambda x: np.zeros((len(x), 2)))
 
 
+def test_piola_spaces_take_the_galerkin_fluid_alone():
+    """A velocity mapped by Piola is assembled by the Galerkin Stokes and
+    Navier-Stokes elements alone, and refuses ghost penalties and
+    conditions shifted to a boundary until they map it too."""
+    patch = rectangle()
+    space = MixedFunctionSpace.divergence_conforming(patch, piola=True)
+    quadrature = gauss_quadrature(patch)
+    source = np.zeros((quadrature.num_points, 2))
+    prefix = 'invalid_piola_'
+
+    with pytest.raises(ValueError, match='streamline-upwind'):
+        NavierStokesElement(1., pressure_stabilization=True,
+                            streamline_upwind=False)
+
+    for element in (StokesElement(1., 3.), NavierStokesElement(1.),
+                    NavierStokesElement(1., pressure_stabilization=True)):
+        with pytest.raises(ValueError, match='Galerkin'):
+            NonlinearProblem(element, space, quadrature, source,
+                             petsc_options_prefix=prefix)
+
+    fluid = StokesElement(1.)
+    cell_types, fractions = classify_cells(patch, square())
+    ghost = GhostPenalty(fluid.u, patch, cell_types, .1)
+    shifted = SkeletonNitscheCondition(fluid.u, patch, cell_types, square(),
+                                       lambda x: np.zeros((len(x), 2)), 40.)
+
+    for terms in ({'stabilizations': [ghost]},
+                  {'stabilizations': [MixedGhostPenalty(fluid, patch,
+                                                        cell_types, .1)]},
+                  {'conditions': [shifted]}):
+        with pytest.raises(ValueError, match='component-wise'):
+            LinearProblem(fluid, space, quadrature, source,
+                          cell_weights=fractions,
+                          petsc_options_prefix=prefix, **terms).solve()
+
+
 def test_invalid_nonlinear_time_steps():
     """Only a Navier-Stokes element steps in time in a nonlinear problem,
     by a positive step, and a steady problem has no previous solution."""
@@ -1098,28 +1134,31 @@ def test_backward_euler_steps_a_field_linear_in_time():
         assert np.allclose(u, time * field, rtol=0., atol=1e-12)
 
 
-@pytest.mark.parametrize('stabilized', [False, True],
-                         ids=['divergence_conforming', 'stabilized'])
-def test_backward_euler_steps_a_navier_stokes_flow_linear_in_time(
-        stabilized):
+@pytest.mark.parametrize('kind', ['divergence_conforming', 'stabilized',
+                                  'piola'])
+def test_backward_euler_steps_a_navier_stokes_flow_linear_in_time(kind):
     """Backward Euler is exact for a field linear in time, and the spaces
     hold the flow u = t (x, −y) with p = −t² (x² + y²) / 2, whose
     convection the pressure gradient balances, so that the force is
     du/dt = (x, −y). Steps from rest, the velocity imposed on the sides by
     Nitsche's method, reproduce it at every step, the element taking the
-    step as its reaction and the previous velocity riding in the
-    source."""
+    step as its reaction and the previous velocity riding in the source.
+    So does the Galerkin element on the space whose velocity Piola
+    maps."""
     patch = rectangle()
-    element = NavierStokesElement(1.5, pressure_stabilization=stabilized)
+    stabilized = kind == 'stabilized'
+    element = NavierStokesElement(1.5, pressure_stabilization=stabilized,
+                                  streamline_upwind=kind != 'piola')
     space = (FunctionSpace(patch, block_size=3) if stabilized
-             else MixedFunctionSpace.divergence_conforming(patch))
+             else MixedFunctionSpace.divergence_conforming(
+                 patch, piola=kind == 'piola'))
     condition = NitscheCondition(element.u, edges(patch),
                                  lambda x: np.zeros((len(x), 2)),
                                  40. * element.viscosity)
     problem = NonlinearProblem(
         element, space, gauss_quadrature(patch), lambda x: x * [1., -1.],
         conditions=[condition], step=.1, pressure_reference=(1., 1.6),
-        petsc_options_prefix=f'navier_stokes_in_time_{int(stabilized)}_')
+        petsc_options_prefix=f'navier_stokes_in_time_{kind}_')
 
     # Newton's steps to round-off, with the default factorization
     problem.solver.setTolerances(rtol=1e-14, atol=1e-13, stol=0.)

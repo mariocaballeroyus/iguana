@@ -4,6 +4,7 @@
  */
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <span>
 #include <stdexcept>
@@ -248,6 +249,50 @@ PointMatrix<double, n> invert_points(const Patch<Basis, n>& patch,
     return parameters;
 }
 
+/**
+ * @brief Positions of points of the parameter box, each mapped on the
+ *        element holding it, returned rather than filled into a buffer
+ *
+ * @throws std::invalid_argument If a point lies outside the parameter box
+ */
+template<typename Basis, std::size_t n>
+PointMatrix<double, n> map_points(
+    const Patch<Basis, n>& patch,
+    const PointMatrix<double, Basis::dimension>& parameters)
+{
+    constexpr std::size_t d = Basis::dimension;
+    PointMatrix<double, n> positions(parameters.rows(), n);
+    PointMatrix<double, n> position;
+
+    for (Eigen::Index point = 0; point < parameters.rows(); ++point) {
+        std::array<double, d> at{};
+
+        for (std::size_t direction = 0; direction < d; ++direction) {
+            const KnotVector<double>* knots = nullptr;
+
+            if constexpr (std::same_as<Basis, TensorBSpline<double, d>>)
+                knots = &patch.basis().grid().knots(direction);
+            else if constexpr (std::same_as<Basis, THBSpline<double, d>>)
+                knots = &patch.basis().grid().level(0).knots(direction);
+
+            at[direction] = parameters(point, direction);
+
+            if (!(at[direction] >= knots->domain_start()
+                  && at[direction] <= knots->domain_end()))
+                throw std::invalid_argument("Patch: "
+                                            "the points must lie in the "
+                                            "parameter box");
+        }
+
+        const Eigen::MatrixXd point_parameters = parameters.row(point);
+        patch.position_on_element(element_holding(patch.basis().grid(), at),
+                                  point_parameters, position);
+        positions.row(point) = position.row(0);
+    }
+
+    return positions;
+}
+
 /// @brief Planar patch refined on a hierarchical grid, the same map on
 ///        truncated hierarchical functions
 THBPlanarPatch refined(const PlanarPatch& patch,
@@ -282,7 +327,9 @@ void patch(py::module_& module)
         .def_property_readonly("coefficients", &PlanarPatch::coefficients)
         .def("isocurves", &isopatches<TensorBSpline<double, 2>, 2>)
         .def("invert_points", &invert_points<TensorBSpline<double, 2>, 2>,
-             py::arg("points"));
+             py::arg("points"))
+        .def("map_points", &map_points<TensorBSpline<double, 2>, 2>,
+             py::arg("parameters"));
 
     py::class_<CurvePatch>(module, "CurvePatch")
         .def(py::init<TensorBSpline<double, 1>, PointMatrix<double, 3>>(),
@@ -335,7 +382,9 @@ void patch(py::module_& module)
         .def_property_readonly("coefficients",
                                &THBPlanarPatch::coefficients)
         .def("invert_points", &invert_points<THBSpline<double, 2>, 2>,
-             py::arg("points"));
+             py::arg("points"))
+        .def("map_points", &map_points<THBSpline<double, 2>, 2>,
+             py::arg("parameters"));
 
     module.def("refine", &refined, py::arg("patch"), py::arg("grid"));
 }

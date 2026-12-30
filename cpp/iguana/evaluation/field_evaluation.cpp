@@ -112,7 +112,7 @@ Eigen::VectorX<typename Basis::Scalar> field_at_points(
 
     // Also checks that every field has the elements of the patch, whose grid
     // then locates the points in all of them
-    ElementValues<Basis, n> values(patch, space.bases(), flags);
+    ElementValues<Basis, n> values(patch, space, flags);
 
     Eigen::VectorX<Scalar> field(points.rows());
     Eigen::MatrixX<Scalar> matrix;

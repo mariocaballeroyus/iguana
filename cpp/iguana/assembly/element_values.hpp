@@ -17,6 +17,7 @@
 
 #include "iguana/basis/tensor_bspline.hpp"
 #include "iguana/basis/thb_spline.hpp"
+#include "iguana/fspace/mixed_function_space.hpp"
 #include "iguana/geometry/boundary_projection.hpp"
 #include "iguana/geometry/patch.hpp"
 
@@ -124,6 +125,30 @@ public:
     ElementValues(const Patch<Basis, n>& patch,
                   const std::vector<std::reference_wrapper<const Basis>>& bases,
                   ValueFlags flags);
+
+    /**
+     * @brief Constructs the values of the fields of a space on the elements
+     *        of a patch, filled by reinit()
+     *
+     * On a space whose velocity the Piola transform maps, reinit() also
+     * fills the mapped velocity functions and the pressure functions
+     * divided by det J
+     *
+     * @param patch Patch that maps the points
+     * @param space Space whose fields are evaluated, a basis each, in its
+     *        order
+     * @param flags Optional values to compute, for every field
+     *
+     * @throws std::invalid_argument If a field does not have the elements of
+     *         the patch, if physical gradients or Hessians are flagged on a
+     *         patch with fewer directions than its space, or if the space
+     *         maps its velocity by Piola on such a patch
+     *
+     * @pre @p patch and the fields of @p space outlive the values, which
+     *      keep references to them
+     */
+    ElementValues(const Patch<Basis, n>& patch,
+                  const MixedFunctionSpace<Basis>& space, ValueFlags flags);
 
     /**
      * @brief Moves the values to an element and fills them at points of it
@@ -358,6 +383,81 @@ public:
         requires (dim == n)
     { return fields_[field].physical_hessians; }
 
+    /// @brief Whether the values are those of a space whose velocity the
+    ///        Piola transform maps
+    constexpr bool piola() const noexcept
+    { return piola_; }
+
+    /**
+     * @brief A component of the velocity functions mapped by Piola, over
+     *        the rows of the n velocity fields in their order, of size
+     *        (num_velocity, num_points)
+     *
+     *     Φ_i = J e_a N_i / det J
+     *
+     * @details For N_i a function of the field a, so that the functions of
+     *          every velocity field make up every component
+     *
+     * @param component Component c of the velocity
+     *
+     * @pre The values are those of a Piola space, and @p component lies in
+     *      [0, n)
+     */
+    constexpr const Eigen::MatrixX<Scalar>& velocity_values(
+        std::size_t component) const noexcept requires (dim == n)
+    { return velocity_values_[component]; }
+
+    /**
+     * @brief A derivative in physical space of a component of the velocity
+     *        functions mapped by Piola, of the size of velocity_values()
+     *
+     *     ∂Φ_ic / ∂x_m = Σ_b (J⁻¹)_bm (∂_b T_ca N_i + T_ca ∂_b N_i)
+     *     T = J / det J,   ∂_b T = ∂_b J / det J − J ∂_b det J / det J²
+     *
+     * @details For N_i a function of the field a, with
+     *          ∂_b det J = det J tr(J⁻¹ ∂_b J)
+     *
+     * @param component Component c of the velocity
+     * @param direction Coordinate x_m
+     *
+     * @pre The values are those of a Piola space with physical gradients
+     *      flagged, and both indices lie in [0, n)
+     */
+    constexpr const Eigen::MatrixX<Scalar>& velocity_gradients(
+        std::size_t component, std::size_t direction) const noexcept
+        requires (dim == n)
+    { return velocity_gradients_[component][direction]; }
+
+    /**
+     * @brief Divergences of the velocity functions mapped by Piola, of the
+     *        size of velocity_values()
+     *
+     *     div Φ_i = ∂_a N_i / det J
+     *
+     * @details For N_i a function of the field a. The identity of the Piola
+     *          transform gives it exactly, to rounding, rather than the sum
+     *          of the derivatives
+     *
+     * @pre The values are those of a Piola space
+     */
+    constexpr const Eigen::MatrixX<Scalar>& velocity_divergences() const
+        noexcept requires (dim == n)
+    { return velocity_divergences_; }
+
+    /**
+     * @brief Pressure functions of a space whose velocity Piola maps, those
+     *        of its last field divided by det J, of size
+     *        (num_pressure, num_points)
+     *
+     * @details The divergence of a velocity of a divergence-conforming
+     *          space then lies in the pressure space on any map
+     *
+     * @pre The values are those of a Piola space
+     */
+    constexpr const Eigen::MatrixX<Scalar>& pressure_values() const noexcept
+        requires (dim == n)
+    { return pressure_values_; }
+
 private:
     /// @brief Functions of one basis on the element and their derivatives
     struct Field
@@ -401,7 +501,7 @@ private:
     /**
      * @brief Fills the values and parametric derivatives of a field at
      *        points of an element, with the second derivatives when
-     *        physical Hessians are flagged
+     *        second_derivatives() needs them
      *
      * @param field Field to fill
      * @param element Element index, in the numbering of the grid
@@ -409,6 +509,18 @@ private:
      */
     void evaluate(Field& field, int element,
                   const Eigen::MatrixX<Scalar>& points);
+
+    /// @brief Whether the second derivatives of the functions and of the map
+    ///        are needed: for physical Hessians, or for the gradients of a
+    ///        velocity mapped by Piola
+    bool second_derivatives() const noexcept
+    { return flags_.physical_hessians
+             || (piola_ && flags_.physical_gradients); }
+
+    /// @brief Fills the velocity functions mapped by Piola and the pressure
+    ///        functions divided by det J, from the fields and the map at the
+    ///        points
+    void map_velocity() requires (dim == n);
 
     /// @brief Patch that maps the points
     const Patch<Basis, n>& patch_;
@@ -445,6 +557,23 @@ private:
 
     /// @brief Size of the element at each point
     Eigen::VectorX<Scalar> sizes_;
+
+    /// @brief Whether the velocity is mapped by the Piola transform
+    bool piola_ = false;
+
+    /// @brief Components of the velocity functions mapped by Piola, empty
+    ///        on other values
+    std::array<Eigen::MatrixX<Scalar>, n> velocity_values_;
+
+    /// @brief Derivatives of the components of the velocity functions
+    ///        mapped by Piola, empty unless physical gradients are flagged
+    std::array<std::array<Eigen::MatrixX<Scalar>, n>, n> velocity_gradients_;
+
+    /// @brief Divergences of the velocity functions mapped by Piola
+    Eigen::MatrixX<Scalar> velocity_divergences_;
+
+    /// @brief Pressure functions divided by det J on a Piola space
+    Eigen::MatrixX<Scalar> pressure_values_;
 };
 
 } // namespace iguana

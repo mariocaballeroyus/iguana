@@ -26,7 +26,8 @@ namespace iguana
  *          the residuals: the gradients of the pressure test functions test
  *          the residual of the momentum equation, and a grad-div term that
  *          of the continuity equation. Its unknowns, source, traces and
- *          fluxes are those of StokesElement
+ *          fluxes are those of StokesElement. It needs a velocity mapped
+ *          component by component, not by Piola, which it does not check
  *
  * @tparam Basis Basis of the patch, TensorBSpline, TensorNURBS or
  *         THBSpline

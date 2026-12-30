@@ -155,6 +155,13 @@ def test_divergence_conforming_space():
     assert space.offsets == (0, 24, 49)
     assert space.num_dofs == 69
 
+    # The same fields, their velocity mapped by Piola
+    piola = MixedFunctionSpace.divergence_conforming(patch, piola=True)
+
+    assert piola.piola and not space.piola
+    assert piola.num_dofs == space.num_dofs
+    assert repr(piola).endswith('piola=True)')
+
 
 def test_invalid_arguments():
     with pytest.raises(TypeError):
@@ -221,6 +228,11 @@ def test_invalid_arguments():
 
     with pytest.raises(TypeError):
         MixedFunctionSpace.divergence_conforming(box)
+
+    # Piola maps a field of one component per direction, then the pressure
+    with pytest.raises(ValueError):
+        MixedFunctionSpace([FunctionSpace(rectangle()) for _ in range(2)],
+                           piola=True)
 
 
 def test_refined_divergence_conforming_space():

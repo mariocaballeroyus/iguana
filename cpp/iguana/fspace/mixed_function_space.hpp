@@ -30,6 +30,12 @@ namespace iguana
  * The space views its fields: it keeps references to them, and its copies
  * view the same fields
  *
+ * A space of a fluid may map its velocity by the Piola transform,
+ * u∘F = J û / det J, rather than component by component, its pressure
+ * then p∘F = p̂ / det J. Both fields of the velocity then make up each
+ * component, and the divergence of the velocity, (∂₁û₁ + … + ∂ₙûₙ) / det J,
+ * lies in the pressure space of a divergence-conforming space on any map
+ *
  * @tparam Basis Basis of every field, TensorBSpline, TensorNURBS or
  *         THBSpline
  */
@@ -48,18 +54,30 @@ public:
      *
      * @param fields Spaces of the fields, in the order of their degrees of
      *        freedom
+     * @param piola Whether the fields are those of a fluid whose velocity
+     *        the Piola transform maps: a field per component of the velocity,
+     *        then the pressure, each of one component
      *
-     * @throws std::invalid_argument If there is no field, or if a field
-     *         does not have the elements of the first
+     * @throws std::invalid_argument If there is no field, if a field does
+     *         not have the elements of the first, or if a Piola space does
+     *         not have a field of one component per parametric direction and
+     *         one more for the pressure
      *
      * @pre The fields outlive the space, which keeps references to them
      */
     explicit MixedFunctionSpace(
-        std::vector<std::reference_wrapper<const FunctionSpace<Basis>>> fields);
+        std::vector<std::reference_wrapper<const FunctionSpace<Basis>>> fields,
+        bool piola = false);
 
     /// @brief Number of fields
     constexpr std::size_t num_fields() const noexcept
     { return fields_.size(); }
+
+    /// @brief Whether the velocity is mapped by the Piola transform, the
+    ///        first fields its components in parameter space and the last
+    ///        the pressure
+    constexpr bool piola() const noexcept
+    { return piola_; }
 
     /**
      * @brief Space of a field
@@ -112,6 +130,9 @@ private:
     /// @brief First degree of freedom of each field, followed by the number
     ///        of degrees of freedom
     std::vector<int> offsets_;
+
+    /// @brief Whether the velocity is mapped by the Piola transform
+    bool piola_;
 };
 
 } // namespace iguana

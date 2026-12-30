@@ -187,6 +187,23 @@ class PlanarPatch:
         """
         return self._cpp_object.invert_points(np.asarray(points, float))
 
+    def map_points(self,
+                   parameters: npt.ArrayLike) -> npt.NDArray[np.float64]:
+        """Points in the plane of parameters of the patch, by its map, the
+        inverse of `invert_points`.
+
+        Args:
+            parameters: The parameters, of shape `(num_points, 2)`, in the
+                parameter box of the patch.
+
+        Returns:
+            Their points in the plane, of shape `(num_points, 2)`.
+
+        Raises:
+            ValueError: If a point lies outside the parameter box.
+        """
+        return self._cpp_object.map_points(np.asarray(parameters, float))
+
     def refine(self, elements: npt.ArrayLike,
                boxes: bool = False) -> PlanarPatch:
         """Refine the patch at elements of its grid.

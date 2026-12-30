@@ -12,8 +12,9 @@ import iguana
 from iguana import (CellType, ElasticityElement, FunctionSpace,
                     HierarchicalGrid, MixedFunctionSpace, NitscheCondition,
                     PoissonElement, QuadratureBoundary, QuadratureDomain,
-                    StokesElement, SurrogateBoundary, flux_at_points,
-                    trace_at_points)
+                    StokesElement, SurrogateBoundary, divergence_at_points,
+                    flux_at_points, gradient_at_points, trace_at_points,
+                    vorticity_at_points)
 
 try:
     from iguana.petsc import LinearProblem
@@ -91,10 +92,19 @@ def a_field_each(patch):
             MixedFunctionSpace.divergence_conforming(patch), 4)
 
 
-@pytest.mark.parametrize('setup', [one_field, a_field_each])
+def a_field_each_by_piola(patch):
+    """A Galerkin fluid on the divergence-conforming space whose velocity
+    Piola maps, which on an affine map holds the same fields."""
+    return (StokesElement(VISCOSITY),
+            MixedFunctionSpace.divergence_conforming(patch, piola=True), 4)
+
+
+@pytest.mark.parametrize('setup', [one_field, a_field_each,
+                                   a_field_each_by_piola])
 def test_flow_reads_back_exactly(setup):
-    """A solved flow gives its velocity and its traction, and its pressure
-    with the constant of the reference, whose function has zero pressure."""
+    """A solved flow gives its velocity, its gradient, divergence and
+    vorticity, and its traction, and its pressure with the constant of the
+    reference, whose function has zero pressure."""
     patch = rectangle()
     element, space, num_points = setup(patch)
     coefficients = solve_flow(element, space, num_points)
@@ -124,6 +134,73 @@ def test_flow_reads_back_exactly(setup):
     computed = flux_at_points(element.u, space, coefficients, points, normals)
     assert computed.shape == (len(points), 2)
     assert np.allclose(computed, traction, rtol=0., atol=1e-10)
+
+    # ∂u_a / ∂x_b at [:, a, b]
+    gradient = np.stack([np.column_stack([2. * x, np.zeros_like(x)]),
+                         np.column_stack([-2. * y, -2. * x])], axis=1)
+
+    computed = gradient_at_points(element.u, space, coefficients, points)
+    assert computed.shape == (len(points), 2, 2)
+    assert np.allclose(computed, gradient, rtol=0., atol=1e-10)
+
+    computed = divergence_at_points(element.u, space, coefficients, points)
+    assert np.abs(computed).max() < 1e-10
+
+    computed = vorticity_at_points(element.u, space, coefficients, points)
+    assert np.allclose(computed, -2. * y, rtol=0., atol=1e-10)
+
+
+def derivative(knots, degree):
+    """Matrix taking the coefficients of B-splines of a degree on open knots
+    to those of their derivative, of one degree less."""
+    count = len(knots) - degree - 1
+    matrix = np.zeros((count - 1, count))
+
+    for function in range(count - 1):
+        scale = degree / (knots[function + degree + 1] - knots[function + 1])
+        matrix[function, function:function + 2] = -scale, scale
+
+    return matrix
+
+
+def test_piola_velocity_on_a_disk():
+    """On the disk, the curl of a spline of one degree more, a velocity of
+    the divergence-conforming space, is divergence-free when Piola maps it
+    and not when its components are mapped one by one. Any velocity mapped
+    by Piola has the flux through the circle of its divergence."""
+    disk = iguana.create_disk(1.2, elements=(4, 4), center=(.3, -.2))
+    piola = MixedFunctionSpace.divergence_conforming(disk, piola=True)
+    plain = MixedFunctionSpace.divergence_conforming(disk)
+    fluid = StokesElement(VISCOSITY)
+    rng = np.random.default_rng(5)
+
+    # u = (∂ψ/∂ξ₂, −∂ψ/∂ξ₁), the first direction running fastest
+    along_x, along_y = piola.fields[0].knots[0], piola.fields[1].knots[1]
+    psi = rng.standard_normal((len(along_x) - 4, len(along_y) - 4))
+    curl = [(psi @ derivative(along_y, 3).T).ravel(order='F'),
+            -(derivative(along_x, 3) @ psi).ravel(order='F'),
+            np.zeros(piola.fields[2].num_dofs)]
+
+    quadrature = QuadratureDomain(disk)
+    quadrature.fill_gauss_legendre(CellType.inside, 6)
+    points = quadrature.positions
+
+    # Rounding of the gradients, which grow near the corners of the map
+    assert np.abs(divergence_at_points(fluid.u, piola, curl, points)).max() \
+        < 1e-15 * np.abs(gradient_at_points(fluid.u, piola, curl,
+                                            points)).max()
+    assert np.abs(divergence_at_points(fluid.u, plain, curl, points)).max() \
+        > 1e-2
+
+    velocity = [rng.standard_normal(field.num_dofs) for field in piola.fields]
+    inside = [CellType.inside] * disk.grid.num_elements
+    circle = QuadratureBoundary(disk, SurrogateBoundary(disk, inside), 6)
+    flux = (trace_at_points(fluid.u, piola, velocity, circle.positions)
+            * circle.normals).sum(axis=1) @ circle.weights
+    divergence = (divergence_at_points(fluid.u, piola, velocity, points)
+                  @ quadrature.weights)
+
+    assert flux == pytest.approx(divergence, rel=1e-12)
 
 
 def test_poisson_field_reads_back():
@@ -183,6 +260,9 @@ def test_invalid_arguments():
 
     with pytest.raises(TypeError, match='has no flux'):
         flux_at_points(fluid.p, space, coefficients, points, normals)
+
+    with pytest.raises(TypeError, match='velocity of a fluid'):
+        gradient_at_points(fluid.p, space, coefficients, points)
 
     with pytest.raises(TypeError, match='function space'):
         trace_at_points(fluid.u, patch, coefficients, points)

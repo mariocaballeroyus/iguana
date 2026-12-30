@@ -30,6 +30,39 @@ void StokesElement<Basis, n>::local_tangent(
     const Eigen::VectorX<Scalar>& weights, const Eigen::MatrixX<Scalar>&,
     const Eigen::VectorX<Scalar>&, Eigen::MatrixX<Scalar>& tangent) const
 {
+    if (values.piola()) {
+        const Eigen::MatrixX<Scalar>& divergences =
+            values.velocity_divergences();
+        const Eigen::MatrixX<Scalar>& pressure = values.pressure_values();
+        const Eigen::Index rows = divergences.rows();
+
+        tangent.setZero(rows + pressure.rows(), rows + pressure.rows());
+
+        // K_ij = ( 2μ ε(Φ_i), ε(Φ_j) )_Ω
+        //      ≈ Σ_q w_q μ Σ_cm ∂_m Φ_ic (∂_m Φ_jc + ∂_c Φ_jm)
+        for (std::size_t c = 0; c < n; ++c) {
+            for (std::size_t m = 0; m < n; ++m)
+                tangent.topLeftCorner(rows, rows) +=
+                    viscosity_ * values.velocity_gradients(c, m)
+                    * weights.asDiagonal()
+                    * (values.velocity_gradients(c, m)
+                       + values.velocity_gradients(m, c))
+                          .transpose();
+        }
+
+        // K_ij = − ( div Φ_i, q_j )_Ω
+        //      ≈ − Σ_q w_q div Φ_i q_j
+        tangent.topRightCorner(rows, pressure.rows()) =
+            -divergences * weights.asDiagonal() * pressure.transpose();
+
+        // K_ij = − ( q_i, div Φ_j )_Ω
+        //      ≈ − Σ_q w_q q_i div Φ_j
+        tangent.bottomLeftCorner(pressure.rows(), rows) =
+            -pressure * weights.asDiagonal() * divergences.transpose();
+
+        return;
+    }
+
     const std::size_t num_fields = values.num_fields();
     const Eigen::MatrixX<Scalar>& pressure =
         values.values(field_of(num_fields, n));
@@ -101,6 +134,20 @@ void StokesElement<Basis, n>::local_residual(
     // R_i = Σ_j K_ij c_j, less the load of the velocity
     residual = tangent * coefficients;
 
+    if (values.piola()) {
+        for (std::size_t c = 0; c < n; ++c) {
+            const Eigen::MatrixX<Scalar>& mapped = values.velocity_values(c);
+            const Eigen::Index component = static_cast<Eigen::Index>(c);
+
+            // F_i = ( Φ_i, f )_Ω
+            //     ≈ Σ_q w_q Σ_c f_c(x_q) Φ_ic(x_q)
+            residual.head(mapped.rows()) -=
+                mapped * weights.cwiseProduct(source.col(component));
+        }
+
+        return;
+    }
+
     for (std::size_t a = 0; a < n; ++a) {
         const Eigen::MatrixX<Scalar>& functions =
             values.values(field_of(values.num_fields(), a));
@@ -122,6 +169,19 @@ void StokesElement<Basis, n>::local_mass(
     const Eigen::Index size = first_row(values, n + 1);
 
     mass.setZero(size, size);
+
+    if (values.piola()) {
+        for (std::size_t c = 0; c < n; ++c) {
+            const Eigen::MatrixX<Scalar>& mapped = values.velocity_values(c);
+
+            // M_ij = ( Φ_i, Φ_j )_Ω
+            //      ≈ Σ_q w_q Σ_c Φ_ic(x_q) Φ_jc(x_q)
+            mass.topLeftCorner(mapped.rows(), mapped.rows()) +=
+                mapped * weights.asDiagonal() * mapped.transpose();
+        }
+
+        return;
+    }
 
     for (std::size_t b = 0; b < n; ++b) {
         const Eigen::MatrixX<Scalar>& functions =

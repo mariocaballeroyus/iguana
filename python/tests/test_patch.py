@@ -380,6 +380,14 @@ def test_disk():
     assert np.allclose(parameters[:2], [[.5, .5], [1., 1.]], atol=1e-12)
     assert parameters[2, 0] > 1.
 
+    # Mapping the parameters of the points brings them back
+    points = quadrature.positions
+    assert np.allclose(disk.map_points(disk.invert_points(points)), points,
+                       rtol=0., atol=1e-12)
+
+    with pytest.raises(ValueError):
+        disk.map_points([[1.5, .5]])
+
     assert disk.closed_form
     assert repr(disk).endswith('closed_form=True)')
 
