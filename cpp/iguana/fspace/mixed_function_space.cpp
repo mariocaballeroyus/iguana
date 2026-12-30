@@ -5,6 +5,7 @@
 
 #include "mixed_function_space.hpp"
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <utility>
@@ -14,12 +15,27 @@ namespace iguana
 
 template<typename Basis>
 MixedFunctionSpace<Basis>::MixedFunctionSpace(
-    std::vector<std::reference_wrapper<const FunctionSpace<Basis>>> fields)
-    : fields_(std::move(fields))
+    std::vector<std::reference_wrapper<const FunctionSpace<Basis>>> fields,
+    bool piola)
+    : fields_(std::move(fields)), piola_(piola)
 {
     if (fields_.empty())
         throw std::invalid_argument("MixedFunctionSpace: "
                                     "the space needs at least one field");
+
+    // The Piola transform maps one field per parametric direction into the
+    // components of the velocity, the last field being the pressure
+    if (piola) {
+        const bool scalar = std::ranges::all_of(
+            fields_, [](const FunctionSpace<Basis>& field) {
+                return field.block_size() == 1;
+            });
+
+        if (fields_.size() != dimension + 1 || !scalar)
+            throw std::invalid_argument("MixedFunctionSpace: "
+                                        "a Piola space needs a scalar field "
+                                        "per direction and the pressure");
+    }
 
     // One element index locates the points in every basis
     const Basis& first = fields_.front().get().basis();
