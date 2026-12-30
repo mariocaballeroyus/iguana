@@ -564,21 +564,23 @@ def test_stokes_flow_by_the_generalized_shifted_boundary_method():
                   - (exact[:, 2] - exact[:, 2].mean())).max() < 1e-9
 
 
-@pytest.mark.parametrize('stabilized', [False, True],
-                         ids=['divergence_conforming', 'stabilized'])
-def test_navier_stokes_flow_by_the_generalized_shifted_boundary_method(
-        stabilized):
+@pytest.mark.parametrize('kind', ['divergence_conforming', 'stabilized',
+                                  'piola'])
+def test_navier_stokes_flow_by_the_generalized_shifted_boundary_method(kind):
     """Inside a square, the flow u = (x, −y) with p = −(x² + y²) / 2 solves
     the Navier-Stokes equations without a force, the pressure gradient
     balancing its convection (x, y). Newton's method finds it exactly, by
     multipliers on the faces where the weights jump on a
     divergence-conforming space, or by Nitsche's method there with the
     pressure stabilized on equal orders, with ghost penalties on the
-    velocity and the pressure."""
+    velocity and the pressure. So does the Galerkin element on the space
+    whose velocity Piola maps, shifted and extended alike."""
     patch = iguana.create_rectangle(lengths=(2., 3.), elements=(6, 6))
     boundary = square()
     cell_types, fractions = classify_cells(patch, boundary)
-    element = NavierStokesElement(1.5, pressure_stabilization=stabilized)
+    stabilized = kind == 'stabilized'
+    element = NavierStokesElement(1.5, pressure_stabilization=stabilized,
+                                  streamline_upwind=kind != 'piola')
 
     def velocity(points):
         return points * [1., -1.]
@@ -595,7 +597,8 @@ def test_navier_stokes_flow_by_the_generalized_shifted_boundary_method(
         condition = SkeletonNitscheCondition(element.u, patch, cell_types,
                                              boundary, velocity, penalty)
     else:
-        space = MixedFunctionSpace.divergence_conforming(patch)
+        space = MixedFunctionSpace.divergence_conforming(
+            patch, piola=kind == 'piola')
         condition = SkeletonMultiplierCondition(element.u, patch, cell_types,
                                                 boundary, velocity, penalty)
 
@@ -605,7 +608,7 @@ def test_navier_stokes_flow_by_the_generalized_shifted_boundary_method(
         element, space, quadrature, np.zeros((quadrature.num_points, 2)),
         cell_weights=fractions, conditions=[condition],
         stabilizations=ghosts, pressure_reference=(1., 1.75),
-        petsc_options_prefix=f'navier_stokes_gsbm_{int(stabilized)}_')
+        petsc_options_prefix=f'navier_stokes_gsbm_{kind}_')
     solution = problem.solve()
 
     # Points of the square, where the flow is physical

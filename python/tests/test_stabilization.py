@@ -390,18 +390,30 @@ def test_ghost_penalty_bounds_the_conditioning_of_taylor_hood():
 
 
 @pytest.mark.petsc
-def test_mixed_ghost_penalty_keeps_the_velocity_divergence_free():
+@pytest.mark.parametrize('piola', [False, True],
+                         ids=['component_wise', 'piola'])
+def test_mixed_ghost_penalty_keeps_the_velocity_divergence_free(piola):
     """Around the circle, an obstacle in a channel, on the
     divergence-conforming space that keeps every function, the mixed ghost
     penalty extends the pressure while the continuity equations keep the
     velocity divergence-free in every cell, those inside the obstacle
     included, which a ghost penalty on the pressure breaks. Nitsche's
     method imposes the velocity without the pressure on its test side, and
-    the free outflow fixes the pressure, so no pressure is pinned."""
-    patch = rectangle()
-    obstacle = circle(clockwise=True)
+    the free outflow fixes the pressure, so no pressure is pinned. So it
+    does with the velocity mapped by Piola on the channel turned off the
+    axes, whose divergence the penalty pairs on any affine map."""
+    # The channel turned about the origin, for the velocity mapped by Piola
+    angle = .4 if piola else 0.
+    turn = np.array([[np.cos(angle), -np.sin(angle)],
+                     [np.sin(angle), np.cos(angle)]])
+    straight = rectangle()
+    patch = iguana.PlanarPatch(cpp.PlanarPatch(
+        basis=straight._cpp_object.basis,
+        coefficients=straight.control_points @ turn.T))
+    centre = turn @ CENTRE
+    obstacle = circle(clockwise=True, centre=centre)
     cell_types, fractions = classify_cells(patch, obstacle)
-    space = MixedFunctionSpace.divergence_conforming(patch)
+    space = MixedFunctionSpace.divergence_conforming(patch, piola=piola)
     element = StokesElement(1.)
 
     quadrature = QuadratureDomain(patch, cell_types)
@@ -412,13 +424,14 @@ def test_mixed_ghost_penalty_keeps_the_velocity_divergence_free():
     # Poiseuille's flow in through the left side, which vanishes on the
     # walls below and above, the right side left free
     walls = Boundary([iguana.create_curve(
-        degree=1, knots=[0., 0., 1., 1.], control_points=ends)
+        degree=1, knots=[0., 0., 1., 1.],
+        control_points=np.array(ends) @ turn.T)
         for ends in ([(0., 0.), (3., 0.)], [(3., 2.), (0., 2.)],
                      [(0., 2.), (0., 0.)])])
 
     def inflow(points):
-        y = points[:, 1]
-        return np.column_stack([y * (2. - y), np.zeros(len(y))])
+        y = (points @ turn)[:, 1]
+        return np.column_stack([y * (2. - y), np.zeros(len(y))]) @ turn.T
 
     conditions = [
         NitscheCondition(element.u, QuadratureBoundary(patch, walls, 4),
@@ -428,10 +441,11 @@ def test_mixed_ghost_penalty_keeps_the_velocity_divergence_free():
                                  test_pressure=False)]
 
     # Three points across each cell along each direction, off the knot
-    # lines
+    # lines, turned with the channel
     offsets = (np.arange(14)[:, None] + [.2, .5, .8]).ravel() / 14.
-    points = np.column_stack([coordinates.ravel() for coordinates in
-                              np.meshgrid(3. * offsets, 2. * offsets)])
+    grid = np.column_stack([coordinates.ravel() for coordinates in
+                            np.meshgrid(3. * offsets, 2. * offsets)])
+    points = grid @ turn.T
 
     def divergence(pressure_ghost):
         ghosts = [GhostPenalty(element.u, patch, cell_types, .1),
@@ -453,7 +467,7 @@ def test_mixed_ghost_penalty_keeps_the_velocity_divergence_free():
 
     mixed = divergence(MixedGhostPenalty(element, patch, cell_types, .1))
     pressure = divergence(GhostPenalty(element.p, patch, cell_types, .1))
-    inside = np.linalg.norm(points - CENTRE, axis=1) < RADIUS
+    inside = np.linalg.norm(points - centre, axis=1) < RADIUS
 
     assert np.abs(mixed).max() < 1e-9
     assert np.abs(pressure[inside]).max() > 1.
@@ -527,8 +541,8 @@ def test_invalid_ghost_penalties():
         LinearProblem(element, FunctionSpace(patch), quadrature, source,
                       stabilizations=[other], petsc_options_prefix='invalid_')
 
-    # The map of the patch must be affine, which the assembly of the
-    # stabilizations checks as the problem is built
+    # The map of the patch must be affine or in closed form, which the
+    # assembly of the stabilizations checks as the problem is built
     bent = patch.control_points.copy()
     bent[20, 1] += .1
     curved = iguana.PlanarPatch(cpp.PlanarPatch(

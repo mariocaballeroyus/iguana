@@ -351,7 +351,30 @@ TEST_CASE("The distance vectors of a projection lie in the parameters of "
                  - projection.positions.row(point)).norm() < 1e-12);
     }
 
-    // A map that is not affine, one corner of the box moved away
+    // So on the map of a disk around the circle, which maps the points and
+    // pulls the closest points back
+    const iguana::Patch<TensorBSpline<double, 2>, 2> disk(
+        stretched.basis(), iguana::MappingDisk<double>({12.3, 5.2}, 3.));
+    const iguana::BoundaryProjection<double> on_disk =
+        iguana::project_closest_points(disk, boundary, points);
+    const PointMatrix<double, 2> moved = points + on_disk.distances;
+    PointMatrix<double, 2> positions;
+    PointMatrix<double, 2> closest;
+    disk.map_points(points, positions);
+    disk.map_points(moved, closest);
+
+    for (Eigen::Index point = 0; point < points.rows(); ++point) {
+        const Eigen::RowVector2d radial =
+            (positions.row(point) - center).normalized();
+
+        REQUIRE((on_disk.positions.row(point) - (center + radius * radial))
+                    .norm() < 1e-12);
+        REQUIRE((closest.row(point) - on_disk.positions.row(point)).norm()
+                < 1e-12);
+    }
+
+    // A map that is neither affine nor that of a disk, one corner of the box
+    // moved away
     PointMatrix<double, 2> bent = stretched.coefficients();
     bent(3, 0) += .5;
     const iguana::Patch<TensorBSpline<double, 2>, 2> curved(
