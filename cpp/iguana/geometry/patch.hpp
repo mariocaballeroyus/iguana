@@ -389,6 +389,24 @@ public:
                        PointMatrix<Scalar, dim>& parameters) const
         requires (dim == n);
 
+    /**
+     * @brief Positions in physical space of points of the parameter box, by
+     *        the map, the inverse of invert_points()
+     *
+     * Each point is mapped on the element holding it, as
+     * position_on_element() maps the points of one element
+     *
+     * @param parameters Parameters of the points, one row per point
+     * @param positions Output buffer of size (num_points,n), one row per
+     *        point, resized if its shape changes
+     *
+     * @throws std::invalid_argument If a point lies outside the parameter
+     *         box
+     */
+    void map_points(const PointMatrix<Scalar, dim>& parameters,
+                    PointMatrix<Scalar, n>& positions) const
+        requires (dim == n);
+
 private:
     /// @brief Basis of the map
     Basis basis_;
