@@ -20,8 +20,10 @@ namespace iguana
 template<typename Basis, std::size_t n>
 NavierStokesElement<Basis, n>::NavierStokesElement(Scalar viscosity,
                                                    Scalar stabilization,
-                                                   Scalar reaction)
-    : Base(viscosity), stabilization_(stabilization), reaction_(reaction)
+                                                   Scalar reaction,
+                                                   bool streamline_upwind)
+    : Base(viscosity), stabilization_(stabilization), reaction_(reaction),
+      streamline_upwind_(streamline_upwind)
 {
     if (stabilization <= 0)
         throw std::invalid_argument("NavierStokesElement: "
@@ -45,8 +47,34 @@ void NavierStokesElement<Basis, n>::local_tangent(
     const std::size_t num_fields = values.num_fields();
     const Flow state = flow(values, source, coefficients);
     const Eigen::ArrayX<Scalar> w = weights.array();
-    const Eigen::ArrayX<Scalar> h = values.sizes().array();
 
+    if (values.piola()) {
+        const Eigen::Index rows = values.velocity_values(0).rows();
+        auto block = tangent.topLeftCorner(rows, rows);
+
+        for (std::size_t c = 0; c < n; ++c) {
+            const Eigen::MatrixX<Scalar>& test = values.velocity_values(c);
+            Eigen::MatrixX<Scalar> transported = reaction_ * test;
+
+            for (std::size_t m = 0; m < n; ++m)
+                transported += values.velocity_gradients(c, m)
+                               * state.velocity[m].matrix().asDiagonal();
+
+            // K_ij = ( σ Φ_j + (u · ∇)Φ_j + (Φ_j · ∇)u, Φ_i )_Ω
+            //      ≈ Σ_q w_q Σ_c Φ_ic (σ Φ_jc + u · ∇Φ_jc
+            //                          + Σ_m Φ_jm ∂_m u_c)
+            block += test * w.matrix().asDiagonal() * transported.transpose();
+
+            for (std::size_t m = 0; m < n; ++m)
+                block += test
+                         * (w * state.gradient[c][m]).matrix().asDiagonal()
+                         * values.velocity_values(m).transpose();
+        }
+
+        return;
+    }
+
+    const Eigen::ArrayX<Scalar> h = values.sizes().array();
     const std::array<Eigen::MatrixX<Scalar>, n>& pressure_grads =
         values.physical_gradients(Base::field_of(num_fields, n));
     const Eigen::Index pressure_row = Base::first_row(values, n);
@@ -54,8 +82,10 @@ void NavierStokesElement<Basis, n>::local_tangent(
 
     // Physical weights times ∂τ_M / ∂|u| / |u|: δτ_M = − τ_M² (2 / h) δ|u|,
     // with δ|u| = u_b N_j / |u|
-    const Eigen::ArrayX<Scalar> tau_change =
-        -2 * w * state.tau.square() / (h * state.speed);
+    Eigen::ArrayX<Scalar> tau_change;
+
+    if (streamline_upwind_)
+        tau_change = -2 * w * state.tau.square() / (h * state.speed);
 
     for (std::size_t a = 0; a < n; ++a) {
         const std::size_t test_field = Base::field_of(num_fields, a);
@@ -64,7 +94,8 @@ void NavierStokesElement<Basis, n>::local_tangent(
         const std::array<Eigen::MatrixX<Scalar>, n>& test_grads =
             values.physical_gradients(test_field);
         const Eigen::MatrixX<Scalar> test_convected =
-            convected(test_grads, state);
+            streamline_upwind_ ? convected(test_grads, state)
+                               : Eigen::MatrixX<Scalar>();
         const Eigen::Index row = Base::first_row(values, a);
         const Eigen::Index rows = test_functions.rows();
 
@@ -91,6 +122,9 @@ void NavierStokesElement<Basis, n>::local_tangent(
                                .transpose();
             }
 
+            if (!streamline_upwind_)
+                continue;
+
             // K_ij = ( τ_M (u · ∇)N_i, ∂r_a / ∂c_j )_Ω
             //      ≈ Σ_q w_q τ_M (u · ∇N_i) ∂r_a / ∂c_j
             block += test_convected * (w * state.tau).matrix().asDiagonal()
@@ -113,9 +147,10 @@ void NavierStokesElement<Basis, n>::local_tangent(
 
         // K_ij = ( τ_M (u · ∇)N_i, ∂_a N_j )_Ω
         //      ≈ Σ_q w_q τ_M (u · ∇N_i) ∂_a N_j
-        tangent.block(row, pressure_row, rows, pressure_rows) +=
-            test_convected * (w * state.tau).matrix().asDiagonal()
-            * pressure_grads[a].transpose();
+        if (streamline_upwind_)
+            tangent.block(row, pressure_row, rows, pressure_rows) +=
+                test_convected * (w * state.tau).matrix().asDiagonal()
+                * pressure_grads[a].transpose();
     }
 }
 
@@ -131,6 +166,22 @@ void NavierStokesElement<Basis, n>::local_residual(
 
     const Flow state = flow(values, source, coefficients);
     const Eigen::ArrayX<Scalar> w = weights.array();
+
+    if (values.piola()) {
+        for (std::size_t c = 0; c < n; ++c) {
+            const Eigen::MatrixX<Scalar>& test = values.velocity_values(c);
+            Eigen::ArrayX<Scalar> transport = reaction_ * state.velocity[c];
+
+            for (std::size_t m = 0; m < n; ++m)
+                transport += state.velocity[m] * state.gradient[c][m];
+
+            // R_i = ( σ u + (u · ∇)u, Φ_i )_Ω
+            //     ≈ Σ_q w_q Σ_c (σ u_c + u · ∇u_c) Φ_ic
+            residual.head(test.rows()) += test * (w * transport).matrix();
+        }
+
+        return;
+    }
 
     for (std::size_t a = 0; a < n; ++a) {
         const std::size_t field = Base::field_of(values.num_fields(), a);
@@ -150,6 +201,9 @@ void NavierStokesElement<Basis, n>::local_residual(
         //     ≈ Σ_q w_q (σ u_a + u · ∇u_a) N_i
         rows += functions
                 * (w * (reaction_ * state.velocity[a] + convection)).matrix();
+
+        if (!streamline_upwind_)
+            continue;
 
         // R_i = ( τ_M (u · ∇)N_i, r_a )_Ω
         //     ≈ Σ_q w_q τ_M (u · ∇N_i) r_a
@@ -172,6 +226,25 @@ NavierStokesElement<Basis, n>::flow(
     const Scalar viscosity = this->viscosity();
     Flow result;
 
+    // The mapped velocity and its gradient, from the coefficients of every
+    // velocity field
+    if (values.piola()) {
+        const Eigen::Index rows = values.velocity_values(0).rows();
+        const Eigen::VectorX<Scalar> mapped = coefficients.head(rows);
+
+        for (std::size_t a = 0; a < n; ++a) {
+            result.velocity[a] =
+                (values.velocity_values(a).transpose() * mapped).array();
+
+            for (std::size_t k = 0; k < n; ++k)
+                result.gradient[a][k] =
+                    (values.velocity_gradients(a, k).transpose() * mapped)
+                        .array();
+        }
+
+        return result;
+    }
+
     // The coefficients of each component of the velocity, then the velocity
     // and its gradient
     std::array<Eigen::VectorX<Scalar>, n> components;
@@ -190,6 +263,11 @@ NavierStokesElement<Basis, n>::flow(
             result.gradient[a][k] =
                 (grads[k].transpose() * components[a]).array();
     }
+
+    // The Galerkin form needs neither the residual of the momentum equation
+    // nor τ_M
+    if (!streamline_upwind_)
+        return result;
 
     const std::size_t pressure_field = Base::field_of(num_fields, n);
     const std::array<Eigen::MatrixX<Scalar>, n>& pressure_grads =

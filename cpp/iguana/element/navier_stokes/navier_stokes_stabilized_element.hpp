@@ -33,7 +33,9 @@ namespace iguana
  *          momentum equation, and a grad-div term that of the continuity
  *          equation. The tangent is the exact derivative of the residual,
  *          those of τ_M and τ_C with the velocity included. Its unknowns,
- *          source, traces and fluxes are those of StokesElement
+ *          source, traces and fluxes are those of StokesElement. It needs a
+ *          velocity mapped component by component, not by Piola, which it
+ *          does not check
  *
  * @tparam Basis Basis of the patch, TensorBSpline, TensorNURBS or
  *         THBSpline
