@@ -11,6 +11,10 @@
 #include <stdexcept>
 #include <vector>
 
+#include <Eigen/LU>
+
+#include "iguana/utils/multi_index.hpp"
+
 namespace iguana
 {
 
@@ -71,6 +75,15 @@ ElementValues<Basis, n>::ElementValues(const Patch<Basis, n>& patch,
                                        ValueFlags flags)
     : ElementValues(patch, space.bases(), flags)
 {
+    piola_ = space.piola();
+
+    // J of a curve or surface is not square, so it maps no velocity
+    if constexpr (dim < n) {
+        if (piola_)
+            throw std::invalid_argument("ElementValues: "
+                                        "a velocity mapped by Piola needs a "
+                                        "domain patch");
+    }
 }
 
 template<typename Basis, std::size_t n>
@@ -104,7 +117,7 @@ void ElementValues<Basis, n>::reinit(int element,
     if (!patch_.has_control_points()) {
         patch_.tangent_on_element(element, points, tangents_);
 
-        if (flags_.physical_hessians)
+        if (second_derivatives())
             patch_.second_tangent_on_element(element, points,
                                              second_tangents_);
     }
@@ -115,7 +128,7 @@ void ElementValues<Basis, n>::reinit(int element,
         const Field& map = map_field_ ? fields_[*map_field_] : map_;
         patch_.tangent_on_element(map.actives, map.gradients, tangents_);
 
-        if (flags_.physical_hessians)
+        if (second_derivatives())
             patch_.second_tangent_on_element(map.actives, map.hessians,
                                              second_tangents_);
     }
@@ -139,6 +152,9 @@ void ElementValues<Basis, n>::reinit(int element,
                                               field.physical_hessians);
             }
         }
+
+        if (piola_)
+            map_velocity();
     }
 }
 
@@ -252,12 +268,107 @@ void ElementValues<Basis, n>::evaluate(Field& field, int element,
     field.basis.active_on_element(element, field.actives);
 
     // One evaluation gives the second derivatives with the first
-    if (flags_.physical_hessians) {
+    if (second_derivatives()) {
         field.basis.hess_on_element(element, points, field.values,
                                     field.gradients, field.hessians);
     } else {
         field.basis.grad_on_element(element, points, field.values,
                                     field.gradients);
+    }
+}
+
+template<typename Basis, std::size_t n>
+void ElementValues<Basis, n>::map_velocity() requires (dim == n)
+{
+    const bool gradients =
+        flags_.physical_gradients || flags_.physical_hessians;
+    const Eigen::Index num_points = points_.rows();
+    Eigen::Index num_velocity = 0;
+
+    for (std::size_t field = 0; field < n; ++field)
+        num_velocity += fields_[field].values.rows();
+
+    for (std::size_t c = 0; c < n; ++c) {
+        velocity_values_[c].resize(num_velocity, num_points);
+
+        if (gradients) {
+            for (std::size_t m = 0; m < n; ++m)
+                velocity_gradients_[c][m].resize(num_velocity, num_points);
+        }
+    }
+
+    velocity_divergences_.resize(num_velocity, num_points);
+    pressure_values_.resize(fields_[n].values.rows(), num_points);
+
+    for (Eigen::Index point = 0; point < num_points; ++point) {
+        Eigen::Matrix<Scalar, n, n> jacobian;
+
+        for (std::size_t direction = 0; direction < n; ++direction)
+            jacobian.col(direction) =
+                tangents_[direction].row(point).transpose();
+
+        const Scalar determinant = jacobian.determinant();
+        const Eigen::Matrix<Scalar, n, n> inverse = jacobian.inverse();
+        const Eigen::Matrix<Scalar, n, n> piola = jacobian / determinant;
+
+        // ∂_b T from ∂_b J, whose column a is ∂²x / ∂ξ_a ∂ξ_b
+        std::array<Eigen::Matrix<Scalar, n, n>, n> piola_derivs;
+
+        if (gradients) {
+            for (std::size_t b = 0; b < n; ++b) {
+                Eigen::Matrix<Scalar, n, n> jacobian_deriv;
+
+                for (std::size_t a = 0; a < n; ++a)
+                    jacobian_deriv.col(a) =
+                        second_tangents_[pair_index<n>(a, b)].row(point)
+                            .transpose();
+
+                const Scalar determinant_deriv =
+                    determinant * (inverse * jacobian_deriv).trace();
+                piola_derivs[b] =
+                    jacobian_deriv / determinant
+                    - jacobian * determinant_deriv
+                          / (determinant * determinant);
+            }
+        }
+
+        // The functions of the velocity fields, field after field
+        Eigen::Index row = 0;
+
+        for (std::size_t a = 0; a < n; ++a) {
+            const Field& field = fields_[a];
+            const Eigen::Index rows = field.values.rows();
+
+            for (std::size_t c = 0; c < n; ++c)
+                velocity_values_[c].block(row, point, rows, 1) =
+                    piola(c, a) * field.values.col(point);
+
+            velocity_divergences_.block(row, point, rows, 1) =
+                field.gradients[a].col(point) / determinant;
+
+            if (gradients) {
+                for (std::size_t c = 0; c < n; ++c) {
+                    for (std::size_t m = 0; m < n; ++m) {
+                        auto derivative = velocity_gradients_[c][m].block(
+                            row, point, rows, 1);
+                        derivative.setZero();
+
+                        for (std::size_t b = 0; b < n; ++b)
+                            derivative +=
+                                inverse(b, m)
+                                * (piola_derivs[b](c, a)
+                                       * field.values.col(point)
+                                   + piola(c, a)
+                                         * field.gradients[b].col(point));
+                    }
+                }
+            }
+
+            row += rows;
+        }
+
+        pressure_values_.col(point) =
+            fields_[n].values.col(point) / determinant;
     }
 }
 
