@@ -208,6 +208,28 @@ bool affine_map(
     return true;
 }
 
+/// @brief Whether the parametric domain of a tensor grid is the unit box
+template<std::floating_point T, std::size_t d>
+bool unit_box(const TensorGrid<T, d>& grid)
+{
+    for (std::size_t direction = 0; direction < d; ++direction) {
+        const KnotVector<T>& knots = grid.knots(direction);
+
+        if (knots.domain_start() != 0 || knots.domain_end() != 1)
+            return false;
+    }
+
+    return true;
+}
+
+/// @brief Whether the parametric domain of a hierarchical grid, that of
+///        its coarsest level, is the unit box
+template<std::floating_point T, std::size_t d>
+bool unit_box(const HierarchicalGrid<T, d>& grid)
+{
+    return unit_box(grid.level(0));
+}
+
 } // namespace
 
 template<typename Basis, std::size_t n>
@@ -221,6 +243,80 @@ Patch<Basis, n>::Patch(Basis basis, PointMatrix<Scalar, n> coefficients)
                                     "basis function");
 
     affine_ = affine_map<Basis, n>(basis_, coefficients_, offset_, linear_);
+}
+
+template<typename Basis, std::size_t n>
+Patch<Basis, n>::Patch(Basis basis, MappingDisk<Scalar> disk)
+    requires (dim == 2 && n == 2)
+    : basis_(std::move(basis)), disk_(std::move(disk)), affine_(false),
+      offset_(Eigen::Vector<Scalar, n>::Zero()),
+      linear_(Eigen::Matrix<Scalar, n, dim>::Zero())
+{
+    if (!unit_box(basis_.grid()))
+        throw std::invalid_argument("Patch: "
+                                    "the map of a disk needs the unit "
+                                    "parameter square");
+}
+
+template<typename Basis, std::size_t n>
+void Patch<Basis, n>::position_on_element(
+    int element, const Eigen::MatrixX<Scalar>& points,
+    PointMatrix<Scalar, n>& positions) const
+{
+    if constexpr (dim == 2 && n == 2) {
+        if (disk_) {
+            disk_->positions(points, positions);
+            return;
+        }
+    }
+
+    Eigen::VectorXi actives;
+    Eigen::MatrixX<Scalar> values;
+    basis_.active_on_element(element, actives);
+    basis_.eval_on_element(element, points, values);
+    position_on_element(actives, values, positions);
+}
+
+template<typename Basis, std::size_t n>
+void Patch<Basis, n>::tangent_on_element(
+    int element, const Eigen::MatrixX<Scalar>& points,
+    std::array<PointMatrix<Scalar, n>, dim>& tangents) const
+{
+    if constexpr (dim == 2 && n == 2) {
+        if (disk_) {
+            disk_->tangents(points, tangents);
+            return;
+        }
+    }
+
+    Eigen::VectorXi actives;
+    Eigen::MatrixX<Scalar> values;
+    std::array<Eigen::MatrixX<Scalar>, dim> gradients;
+    basis_.active_on_element(element, actives);
+    basis_.grad_on_element(element, points, values, gradients);
+    tangent_on_element(actives, gradients, tangents);
+}
+
+template<typename Basis, std::size_t n>
+void Patch<Basis, n>::second_tangent_on_element(
+    int element, const Eigen::MatrixX<Scalar>& points,
+    std::array<PointMatrix<Scalar, n>, dim * (dim + 1) / 2>& second_tangents)
+    const
+{
+    if constexpr (dim == 2 && n == 2) {
+        if (disk_) {
+            disk_->second_tangents(points, second_tangents);
+            return;
+        }
+    }
+
+    Eigen::VectorXi actives;
+    Eigen::MatrixX<Scalar> values;
+    std::array<Eigen::MatrixX<Scalar>, dim> gradients;
+    std::array<Eigen::MatrixX<Scalar>, dim * (dim + 1) / 2> hessians;
+    basis_.active_on_element(element, actives);
+    basis_.hess_on_element(element, points, values, gradients, hessians);
+    second_tangent_on_element(actives, hessians, second_tangents);
 }
 
 template<typename Basis, std::size_t n>
@@ -413,9 +509,17 @@ void Patch<Basis, n>::invert_points(const PointMatrix<Scalar, n>& points,
                                     PointMatrix<Scalar, dim>& parameters) const
     requires (dim == n)
 {
+    if constexpr (dim == 2) {
+        if (disk_) {
+            disk_->invert(points, parameters);
+            return;
+        }
+    }
+
     if (!affine_)
         throw std::invalid_argument("Patch: "
-                                    "the map must be affine to be inverted");
+                                    "the map must be affine or that of a "
+                                    "disk to be inverted");
 
     // Reuse the output buffer when its shape is unchanged
     parameters.resize(points.rows(), dim);
@@ -430,6 +534,11 @@ template<std::floating_point T, std::size_t d, std::size_t n>
 Patch<THBSpline<T, d>, n> refine(const Patch<TensorBSpline<T, d>, n>& patch,
                                  HierarchicalGrid<T, d> grid)
 {
+    if (!patch.has_control_points())
+        throw std::invalid_argument("Patch: "
+                                    "a patch without control points cannot "
+                                    "be refined");
+
     std::array<int, d> degrees{};
 
     for (std::size_t direction = 0; direction < d; ++direction)

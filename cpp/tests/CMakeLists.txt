@@ -20,6 +20,7 @@ add_executable(iguana_tests
     geometry/test_boundary.cpp
     geometry/test_directional_derivs.cpp
     geometry/test_field_interpolation.cpp
+    geometry/test_mapping_disk.cpp
     geometry/test_patch.cpp
     quadrature/gauss_legendre/test_gauss_legendre.cpp
     quadrature/moment_fitting/test_moment_fitting.cpp

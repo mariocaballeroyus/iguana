@@ -68,7 +68,8 @@ class CurvePatch:
 class PlanarPatch:
     """A spline map from a two-dimensional parameter box onto a planar
     region, on tensor-product B-splines or, once refined, on truncated
-    hierarchical B-splines."""
+    hierarchical B-splines, or a map in closed form, such as that of a
+    disk, whose basis gives the elements and the default space alone."""
 
     _cpp_object: _cpp.PlanarPatch | _cpp.THBPlanarPatch
 
@@ -116,13 +117,25 @@ class PlanarPatch:
                      for direction in range(2))
 
     @property
+    def closed_form(self) -> bool:
+        """Whether the map is in closed form, without control points."""
+        return not self._cpp_object.has_control_points
+
+    @property
     def control_points(self) -> npt.NDArray[np.float64]:
         """Control points, of shape `(num_control_points, 2)`, one per
         basis function.
 
         They are numbered with the first direction running fastest, and on
         a refined patch level by level.
+
+        Raises:
+            ValueError: If the map is in closed form.
         """
+        if self.closed_form:
+            raise ValueError('a patch mapped in closed form has no control '
+                             'points')
+
         return self._cpp_object.coefficients
 
     @property
@@ -130,6 +143,9 @@ class PlanarPatch:
         """Weight of each control point, of shape `(num_control_points,)`.
 
         Planar patches are B-spline patches, so their weights are ones.
+
+        Raises:
+            ValueError: If the map is in closed form.
         """
         return np.ones(len(self.control_points))
 
@@ -141,10 +157,13 @@ class PlanarPatch:
 
         Raises:
             TypeError: If the patch is refined, whose knot lines differ
-                from level to level.
+                from level to level, or if its map is in closed form.
         """
         if self.refined:
             raise TypeError('a refined patch has no isocurves')
+
+        if self.closed_form:
+            raise TypeError('a patch mapped in closed form has no isocurves')
 
         return [CurvePatch(curve) for curve in self._cpp_object.isocurves()]
 
@@ -152,9 +171,9 @@ class PlanarPatch:
                       points: npt.ArrayLike) -> npt.NDArray[np.float64]:
         """Parameters of points in the plane, by inverting the map.
 
-        Only affine maps are inverted so far, such as those of an
-        axis-aligned, rotated or sheared rectangle. Points outside the patch
-        get parameters outside its box.
+        Affine maps, such as those of an axis-aligned, rotated or sheared
+        rectangle, and the map of a disk are inverted, in closed form.
+        Points outside the patch get parameters outside its box.
 
         Args:
             points: The points, of shape `(num_points, 2)`.
@@ -163,7 +182,8 @@ class PlanarPatch:
             Their parameters, of shape `(num_points, 2)`.
 
         Raises:
-            ValueError: If the map of the patch is not affine.
+            ValueError: If the map of the patch is neither affine nor that
+                of a disk.
         """
         return self._cpp_object.invert_points(np.asarray(points, float))
 
@@ -195,8 +215,13 @@ class PlanarPatch:
 
         Raises:
             ValueError: If an index lies outside [0, grid.num_elements),
-                or if the knots of the patch are not open.
+                if the knots of the patch are not open, or if its map is in
+                closed form.
         """
+        if self.closed_form:
+            raise ValueError('a patch mapped in closed form cannot be '
+                             'refined')
+
         grid = self.grid._refine_admissible(elements, boxes)
         refined = PlanarPatch.__new__(PlanarPatch)
         refined._cpp_object = _cpp.refine(self._coarse, grid._cpp_object)
@@ -217,6 +242,11 @@ class PlanarPatch:
         return getattr(_cpp, ('THB' if self.refined else '') + name)
 
     def __repr__(self) -> str:
+        if self.closed_form:
+            return (f'PlanarPatch(degrees={self.degrees}, '
+                    f'num_elements={self.grid.num_elements}, '
+                    'closed_form=True)')
+
         refined = ', refined=True' if self.refined else ''
 
         return (f'PlanarPatch(degrees={self.degrees}, '
@@ -461,6 +491,51 @@ def create_rectangle(
     basis = _cpp.BivariateBSpline(axes=axes)
 
     return PlanarPatch(_cpp.PlanarPatch(basis=basis, coefficients=points))
+
+
+def create_disk(
+    radius: float,
+    elements: Sequence[int],
+    degrees: Sequence[int] = (2, 2),
+    center: Sequence[float] = (0., 0.),
+) -> PlanarPatch:
+    """Create a patch mapping the parameter square onto a disk.
+
+    The map is in closed form, the elliptical grid map
+    x = c + R (X_1 s(X_2), X_2 s(X_1)) with X = 2 xi - 1 and
+    s(t) = sqrt(1 - t^2 / 2), so that the circle is exact, each side of the
+    square mapping onto a quarter of it. The basis is uniform on the unit
+    square and gives the elements and the default space; the patch has no
+    control points.
+
+    At the four corners of the square, which map onto the points of the
+    circle at 45, 135, 225 and 315 degrees, the two tangents of the map
+    become parallel and its Jacobian vanishes. A field mapped by the
+    Jacobian over its determinant grows without bound there, and the cells
+    around them are skewed.
+
+    Args:
+        radius: Radius R of the disk, positive.
+        elements: Number of knot spans of each direction.
+        degrees: Polynomial degree of each direction.
+        center: Centre c of the disk.
+
+    Returns:
+        The patch of the disk.
+
+    Raises:
+        ValueError: If an argument does not hold two entries, or if the
+            radius is not positive.
+    """
+    if len(center) != 2:
+        raise ValueError('the center must hold 2 entries')
+
+    axes, _ = _block(2, (1., 1.), elements, degrees, (0., 0.))
+    basis = _cpp.BivariateBSpline(axes=axes)
+    disk = _cpp.MappingDisk(centre=np.asarray(center, float),
+                            radius=float(radius))
+
+    return PlanarPatch(_cpp.PlanarPatch(basis=basis, disk=disk))
 
 
 def create_box(

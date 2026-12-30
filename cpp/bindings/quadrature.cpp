@@ -65,10 +65,9 @@ void fill_moment_fitting(QuadratureDomain<double, d>& quadrature,
  *        the patch holding it and the range of its points
  *
  * Every element of the grid lies inside an element of the patch, the one
- * holding the parameters at which it starts, whose functions map its
- * points. The visit receives the first active function of that element of
- * the patch in each direction, its index, and the first point and the
- * number of points of the element of the grid
+ * holding the parameters at which it starts, whose map gives its points.
+ * The visit receives the index of that element of the patch, and the first
+ * point and the number of points of the element of the grid
  *
  * @throws std::invalid_argument If the coarse level of the grid does not
  *         have the knots of the patch, or if an element of the quadrature
@@ -118,25 +117,20 @@ void walk_held_elements(
         // The element of the patch holding it, with the first direction
         // running fastest
         const std::array<double, d> start = grid.element_start(element);
-        std::array<int, d> first_active{};
         int coarse_element = 0;
         int stride = 1;
 
         for (std::size_t direction = 0; direction < d; ++direction) {
             const KnotVector<double>& knots = basis.grid().knots(direction);
-            const int axis_element =
-                element_holding(knots, start[direction]);
-
-            first_active[direction] =
-                knots.element_span(axis_element) - knots.degree();
-            coarse_element += axis_element * stride;
+            coarse_element += element_holding(knots, start[direction])
+                              * stride;
             stride *= knots.num_elements();
         }
 
         const int first = offsets(position);
         const int count = offsets(position + 1) - first;
 
-        visit(first_active, coarse_element, first, count);
+        visit(coarse_element, first, count);
     }
 }
 
@@ -152,23 +146,17 @@ PointMatrix<double, n> positions(
     const Patch<Basis, n>& patch,
     const HierarchicalGrid<double, Basis::dimension>& grid)
 {
-    constexpr std::size_t d = Basis::dimension;
     PointMatrix<double, n> result(quadrature.num_points(), n);
 
     // Buffers reused over the elements
     Eigen::MatrixXd parameters;
-    Eigen::MatrixXd values;
-    Eigen::VectorXi actives;
     PointMatrix<double, n> element_positions;
 
     walk_held_elements(
-        quadrature, patch, grid,
-        [&](const std::array<int, d>& first_active, int element, int first,
-            int count) {
+        quadrature, patch, grid, [&](int element, int first, int count) {
             parameters = quadrature.points().middleRows(first, count);
-            patch.basis().eval_on_element(first_active, parameters, values);
-            patch.basis().active_on_element(element, actives);
-            patch.position_on_element(actives, values, element_positions);
+            patch.position_on_element(element, parameters,
+                                      element_positions);
 
             result.middleRows(first, count) = element_positions;
         });
@@ -188,26 +176,17 @@ Eigen::VectorXd physical_weights(
     const Patch<Basis, n>& patch,
     const HierarchicalGrid<double, Basis::dimension>& grid)
 {
-    constexpr std::size_t d = Basis::dimension;
     Eigen::VectorXd result = quadrature.weights();
 
     // Buffers reused over the elements
     Eigen::MatrixXd parameters;
-    Eigen::MatrixXd values;
-    Eigen::VectorXi actives;
     Eigen::VectorXd measures;
-    std::array<Eigen::MatrixXd, d> gradients;
-    std::array<PointMatrix<double, n>, d> tangents;
+    std::array<PointMatrix<double, n>, Basis::dimension> tangents;
 
     walk_held_elements(
-        quadrature, patch, grid,
-        [&](const std::array<int, d>& first_active, int element, int first,
-            int count) {
+        quadrature, patch, grid, [&](int element, int first, int count) {
             parameters = quadrature.points().middleRows(first, count);
-            patch.basis().grad_on_element(first_active, parameters, values,
-                                          gradients);
-            patch.basis().active_on_element(element, actives);
-            patch.tangent_on_element(actives, gradients, tangents);
+            patch.tangent_on_element(element, parameters, tangents);
             Patch<Basis, n>::measure_on_element(tangents, measures);
 
             result.segment(first, count).array() *= measures.array();
@@ -266,16 +245,13 @@ PointMatrix<double, 2> thb_positions(const QuadratureDomain2d& quadrature,
 
     // Buffers reused over the elements
     Eigen::MatrixXd parameters;
-    Eigen::MatrixXd values;
-    Eigen::VectorXi actives;
     PointMatrix<double, 2> element_positions;
 
     walk_active_elements(
         quadrature, patch, grid, [&](int element, int first, int count) {
             parameters = quadrature.points().middleRows(first, count);
-            patch.basis().eval_on_element(element, parameters, values);
-            patch.basis().active_on_element(element, actives);
-            patch.position_on_element(actives, values, element_positions);
+            patch.position_on_element(element, parameters,
+                                      element_positions);
 
             result.middleRows(first, count) = element_positions;
         });
@@ -297,19 +273,13 @@ Eigen::VectorXd thb_physical_weights(const QuadratureDomain2d& quadrature,
 
     // Buffers reused over the elements
     Eigen::MatrixXd parameters;
-    Eigen::MatrixXd values;
-    Eigen::VectorXi actives;
     Eigen::VectorXd measures;
-    std::array<Eigen::MatrixXd, 2> gradients;
     std::array<PointMatrix<double, 2>, 2> tangents;
 
     walk_active_elements(
         quadrature, patch, grid, [&](int element, int first, int count) {
             parameters = quadrature.points().middleRows(first, count);
-            patch.basis().grad_on_element(element, parameters, values,
-                                          gradients);
-            patch.basis().active_on_element(element, actives);
-            patch.tangent_on_element(actives, gradients, tangents);
+            patch.tangent_on_element(element, parameters, tangents);
             THBPlanarPatch::measure_on_element(tangents, measures);
 
             result.segment(first, count).array() *= measures.array();
@@ -391,17 +361,14 @@ PointMatrix<double, 2> boundary_positions(
 
     // Buffers reused over the elements
     Eigen::MatrixXd parameters;
-    Eigen::MatrixXd values;
-    Eigen::VectorXi actives;
     PointMatrix<double, 2> element_positions;
 
     walk_held_elements(
         quadrature, patch,
         [&](int element, int first, int count) {
             parameters = quadrature.points().middleRows(first, count);
-            patch.basis().eval_on_element(element, parameters, values);
-            patch.basis().active_on_element(element, actives);
-            patch.position_on_element(actives, values, element_positions);
+            patch.position_on_element(element, parameters,
+                                      element_positions);
 
             result.middleRows(first, count) = element_positions;
         });
@@ -424,10 +391,7 @@ Eigen::VectorXd physical_boundary_weights(
     // Buffers reused over the elements
     Eigen::MatrixXd parameters;
     Eigen::MatrixXd normals;
-    Eigen::MatrixXd values;
-    Eigen::VectorXi actives;
     Eigen::VectorXd measures;
-    std::array<Eigen::MatrixXd, 2> gradients;
     std::array<PointMatrix<double, 2>, 2> tangents;
 
     walk_held_elements(
@@ -435,10 +399,7 @@ Eigen::VectorXd physical_boundary_weights(
         [&](int element, int first, int count) {
             parameters = quadrature.points().middleRows(first, count);
             normals = quadrature.normals().middleRows(first, count);
-            patch.basis().grad_on_element(element, parameters, values,
-                                          gradients);
-            patch.basis().active_on_element(element, actives);
-            patch.tangent_on_element(actives, gradients, tangents);
+            patch.tangent_on_element(element, parameters, tangents);
             Patch<Basis, 2>::boundary_measure_on_element(tangents, normals,
                                                          measures);
 
@@ -465,9 +426,6 @@ PointMatrix<double, 2> physical_boundary_normals(
     // Buffers reused over the elements
     Eigen::MatrixXd parameters;
     Eigen::MatrixXd normals;
-    Eigen::MatrixXd values;
-    Eigen::VectorXi actives;
-    std::array<Eigen::MatrixXd, 2> gradients;
     std::array<PointMatrix<double, 2>, 2> tangents;
     PointMatrix<double, 2> physical_normals;
 
@@ -476,10 +434,7 @@ PointMatrix<double, 2> physical_boundary_normals(
         [&](int element, int first, int count) {
             parameters = quadrature.points().middleRows(first, count);
             normals = quadrature.normals().middleRows(first, count);
-            patch.basis().grad_on_element(element, parameters, values,
-                                          gradients);
-            patch.basis().active_on_element(element, actives);
-            patch.tangent_on_element(actives, gradients, tangents);
+            patch.tangent_on_element(element, parameters, tangents);
             Patch<Basis, 2>::physical_normal_on_element(tangents, normals,
                                                         physical_normals);
 

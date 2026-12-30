@@ -355,3 +355,44 @@ def test_refined_patch_is_the_same_map():
 
     with pytest.raises(ValueError):
         patch.refine([42])
+
+
+def test_disk():
+    """The disk maps the parameter square onto the disk in closed form: its
+    quadrature measures the area of the disk and places its points inside
+    it, the inverse sends the centre to the middle of the square, the
+    images of its corners to them and a point outside the disk outside the
+    square, and it has no control points, isocurves or refinement."""
+    radius, center = 1.5, np.array([.3, -.2])
+    disk = iguana.create_disk(radius, elements=(8, 8), center=center)
+
+    quadrature = iguana.QuadratureDomain(disk)
+    quadrature.fill_gauss_legendre(iguana.CellType.inside, 8)
+
+    assert quadrature.weights.sum() == pytest.approx(np.pi * radius ** 2,
+                                                     rel=1e-12)
+    assert np.linalg.norm(quadrature.positions - center, axis=1).max() < radius
+
+    corner = center + radius * np.sqrt(.5)
+    parameters = disk.invert_points([center, corner,
+                                     center + [2. * radius, 0.]])
+
+    assert np.allclose(parameters[:2], [[.5, .5], [1., 1.]], atol=1e-12)
+    assert parameters[2, 0] > 1.
+
+    assert disk.closed_form
+    assert repr(disk).endswith('closed_form=True)')
+
+    with pytest.raises(ValueError):
+        disk.control_points
+
+    with pytest.raises(TypeError):
+        disk.isocurves()
+
+    with pytest.raises(ValueError):
+        disk.refine([0])
+
+    for invalid in ({'radius': 0., 'elements': (4, 4)},
+                    {'radius': 1., 'elements': (4, 4), 'center': (0.,)}):
+        with pytest.raises(ValueError):
+            iguana.create_disk(**invalid)

@@ -90,17 +90,27 @@ void ElementValues<Basis, n>::reinit(int element,
         field.combinations.clear();
     }
 
-    // The patch's own functions give the map, which are those of a field
-    // when its basis is the patch's
-    if (!map_field_)
-        evaluate(map_, element, points);
+    // A map in closed form gives its derivatives itself. Otherwise the
+    // patch's own functions give them, which are those of a field when its
+    // basis is the patch's
+    if (!patch_.has_control_points()) {
+        patch_.tangent_on_element(element, points, tangents_);
 
-    const Field& map = map_field_ ? fields_[*map_field_] : map_;
-    patch_.tangent_on_element(map.actives, map.gradients, tangents_);
+        if (flags_.physical_hessians)
+            patch_.second_tangent_on_element(element, points,
+                                             second_tangents_);
+    }
+    else {
+        if (!map_field_)
+            evaluate(map_, element, points);
 
-    if (flags_.physical_hessians)
-        patch_.second_tangent_on_element(map.actives, map.hessians,
-                                         second_tangents_);
+        const Field& map = map_field_ ? fields_[*map_field_] : map_;
+        patch_.tangent_on_element(map.actives, map.gradients, tangents_);
+
+        if (flags_.physical_hessians)
+            patch_.second_tangent_on_element(map.actives, map.hessians,
+                                             second_tangents_);
+    }
 
     Map::measure_on_element(tangents_, measures_);
     sizes_ = (volume * measures_).array().pow(1 / static_cast<Scalar>(dim));

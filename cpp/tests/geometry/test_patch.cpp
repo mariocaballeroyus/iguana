@@ -429,6 +429,62 @@ TEST_CASE("Patch tells maps that are not affine and does not invert them",
                       std::invalid_argument);
 }
 
+TEST_CASE("A patch mapped onto a disk measures its area, inverts its "
+          "points and has no control points", "[patch]")
+{
+    using Region = Patch<TensorBSpline<double, 2>, 2>;
+
+    const TensorBSpline<double, 2> basis({quadratic(), cubic()});
+    const iguana::MappingDisk<double> disk(Eigen::Vector2d(.3, -.2), 1.5);
+    const Region patch(basis, disk);
+
+    REQUIRE_FALSE(patch.has_control_points());
+    REQUIRE_FALSE(patch.is_affine());
+
+    // The element values take the map from the patch, which the measures
+    // integrate to the area, and the positions of the points invert back
+    iguana::ElementValues<TensorBSpline<double, 2>, 2> values(
+        patch, iguana::ValueFlags{});
+    const iguana::GaussLegendre<double, 2> rule({8, 8});
+    const iguana::TensorGrid<double, 2>& grid = basis.grid();
+
+    Eigen::MatrixXd points;
+    Eigen::VectorXd weights;
+    iguana::PointMatrix<double, 2> positions;
+    iguana::PointMatrix<double, 2> parameters;
+    double area = 0.;
+
+    for (int element = 0; element < grid.num_elements(); ++element) {
+        INFO("element " << element);
+        const std::array<double, 2> start = grid.element_start(element);
+        const std::array<double, 2> end = grid.element_end(element);
+
+        rule.fill_to_reference_space(start, end, points, weights);
+        iguana::BoxRule<double, 2>::map_to_parameter_space(start, end, points,
+                                                           weights);
+        values.reinit(element, points);
+        area += weights.dot(values.measures());
+
+        patch.position_on_element(element, points, positions);
+        patch.invert_points(positions, parameters);
+
+        REQUIRE((parameters - points).cwiseAbs().maxCoeff() < 1e-13);
+    }
+
+    // A map in closed form is integrated to the convergence of the Gauss
+    // rule, here on four elements
+    REQUIRE_THAT(area, WithinAbs(2.25 * std::numbers::pi, 1e-7));
+
+    // The map needs the unit square, and the patch cannot be refined
+    const TensorBSpline<double, 2> wide(
+        {BSpline<double>(2, {0., 0., 0., 1., 2., 2., 2.}), cubic()});
+
+    REQUIRE_THROWS_AS(Region(wide, disk), std::invalid_argument);
+    REQUIRE_THROWS_AS(
+        iguana::refine(patch, iguana::HierarchicalGrid<double, 2>(grid)),
+        std::invalid_argument);
+}
+
 TEST_CASE("NURBS patch reproduces a half annulus exactly", "[patch]")
 {
     const Patch<TensorNURBS<double, 2>, 2> patch = half_annulus();
