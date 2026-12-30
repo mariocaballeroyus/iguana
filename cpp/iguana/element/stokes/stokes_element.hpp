@@ -30,7 +30,9 @@ namespace iguana
  *          StokesStabilizedElement lets them take functions of one basis.
  *          Its source is the body force, of n components, its traces the
  *          components of the velocity, U, and the pressure, P, and its
- *          fluxes the components of the traction, T
+ *          fluxes the components of the traction, T. On a space whose
+ *          velocity Piola maps, its forms read the mapped velocity and
+ *          pressure functions, which couple the velocity fields
  *
  * @tparam Basis Basis of the patch, TensorBSpline, TensorNURBS or
  *         THBSpline
