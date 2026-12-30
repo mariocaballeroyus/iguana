@@ -91,6 +91,14 @@ public:
     ///        traction, defined in stokes_traces.hpp
     class T;
 
+    /// @brief Trace of a derivative of a component of the velocity, defined
+    ///        in stokes_traces.hpp
+    class Gradient;
+
+    /// @brief Trace of the divergence of the velocity, defined in
+    ///        stokes_traces.hpp
+    class Divergence;
+
 protected:
     /**
      * @brief Field whose values an unknown reads, the components of the
