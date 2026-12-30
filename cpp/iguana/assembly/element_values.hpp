@@ -17,6 +17,7 @@
 
 #include "iguana/basis/tensor_bspline.hpp"
 #include "iguana/basis/thb_spline.hpp"
+#include "iguana/fspace/mixed_function_space.hpp"
 #include "iguana/geometry/boundary_projection.hpp"
 #include "iguana/geometry/patch.hpp"
 
@@ -124,6 +125,25 @@ public:
     ElementValues(const Patch<Basis, n>& patch,
                   const std::vector<std::reference_wrapper<const Basis>>& bases,
                   ValueFlags flags);
+
+    /**
+     * @brief Constructs the values of the fields of a space on the elements
+     *        of a patch, filled by reinit()
+     *
+     * @param patch Patch that maps the points
+     * @param space Space whose fields are evaluated, a basis each, in its
+     *        order
+     * @param flags Optional values to compute, for every field
+     *
+     * @throws std::invalid_argument If a field does not have the elements of
+     *         the patch, or if physical gradients or Hessians are flagged on
+     *         a patch with fewer directions than its space
+     *
+     * @pre @p patch and the fields of @p space outlive the values, which
+     *      keep references to them
+     */
+    ElementValues(const Patch<Basis, n>& patch,
+                  const MixedFunctionSpace<Basis>& space, ValueFlags flags);
 
     /**
      * @brief Moves the values to an element and fills them at points of it

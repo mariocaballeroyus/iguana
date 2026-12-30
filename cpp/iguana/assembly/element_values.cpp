@@ -66,6 +66,14 @@ ElementValues<Basis, n>::ElementValues(
 }
 
 template<typename Basis, std::size_t n>
+ElementValues<Basis, n>::ElementValues(const Patch<Basis, n>& patch,
+                                       const MixedFunctionSpace<Basis>& space,
+                                       ValueFlags flags)
+    : ElementValues(patch, space.bases(), flags)
+{
+}
+
+template<typename Basis, std::size_t n>
 void ElementValues<Basis, n>::reinit(int element,
                                      const Eigen::MatrixX<Scalar>& points)
 {

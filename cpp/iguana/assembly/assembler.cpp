@@ -739,7 +739,7 @@ void visit_cells(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> values(patch, space.bases(), flags);
+    ElementValues<Basis, n> values(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::VectorX<Scalar> weights;
 
@@ -786,8 +786,8 @@ void visit_boundary_cells(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> values(patch, space.bases(), flags);
-    ElementValues<Basis, n> shifted_values(patch, space.bases(), flags);
+    ElementValues<Basis, n> values(patch, space, flags);
+    ElementValues<Basis, n> shifted_values(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -852,10 +852,10 @@ void visit_jump_faces(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
-    ElementValues<Basis, n> shifted_before(patch, space.bases(), flags);
-    ElementValues<Basis, n> shifted_after(patch, space.bases(), flags);
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
+    ElementValues<Basis, n> shifted_before(patch, space, flags);
+    ElementValues<Basis, n> shifted_after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -931,8 +931,8 @@ void visit_ghost_faces(
 {
     using Scalar = typename Basis::Scalar;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -995,8 +995,8 @@ void visit_mixed_ghost_faces(
     using Scalar = typename Basis::Scalar;
     constexpr std::size_t dim = Basis::dimension;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::MatrixX<Scalar> normals;
     Eigen::VectorX<Scalar> measures;
@@ -1070,10 +1070,10 @@ void visit_ghost_patches(
     for (int index = 0; index < cells.num_elements(); ++index)
         held[static_cast<std::size_t>(cells.elements()(index))] = index;
 
-    ElementValues<Basis, n> before(patch, space.bases(), flags);
-    ElementValues<Basis, n> after_in_before(patch, space.bases(), flags);
-    ElementValues<Basis, n> before_in_after(patch, space.bases(), flags);
-    ElementValues<Basis, n> after(patch, space.bases(), flags);
+    ElementValues<Basis, n> before(patch, space, flags);
+    ElementValues<Basis, n> after_in_before(patch, space, flags);
+    ElementValues<Basis, n> before_in_after(patch, space, flags);
+    ElementValues<Basis, n> after(patch, space, flags);
     Eigen::MatrixX<Scalar> points;
     Eigen::VectorX<Scalar> weights_before;
     Eigen::VectorX<Scalar> weights_after;
