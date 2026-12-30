@@ -21,7 +21,7 @@ from iguana import (Boundary, CellType, Derivatives, ElasticityElement,
                     PoissonElement, QuadratureBoundary, QuadratureDomain,
                     SkeletonMultiplierCondition, SkeletonNitscheCondition,
                     StokesElement, SurrogateBoundary, classify_cells,
-                    flux_at_points, trace_at_points)
+                    divergence_at_points, flux_at_points, trace_at_points)
 
 try:
     from petsc4py import PETSc
@@ -959,6 +959,48 @@ def test_invalid_navier_stokes():
                                  source=lambda x: np.zeros((len(x), 2)))
 
 
+def test_stokes_flow_inside_the_walls_of_a_disk():
+    """The walls of the disk hold the velocity mapped by Piola along every
+    side of the square, with the pressure at its corners, where every
+    divergence vanishes. The flow u = curl (1 − r²)², which vanishes on the
+    circle, with p = xy, is then found to the accuracy of the cells, the
+    velocity divergence-free and the pressure too away from the corners,
+    near which it grows without bound."""
+    patch = iguana.create_disk(1., (8, 8))
+    space = MixedFunctionSpace.divergence_conforming(patch, piola=True)
+    element = StokesElement(1.)
+    quadrature = QuadratureDomain(patch)
+    quadrature.fill_gauss_legendre(CellType.inside, 6)
+
+    def velocity(points):
+        x, y = points.T
+        bubble = 1. - x ** 2 - y ** 2
+        return np.column_stack([-4. * y * bubble, 4. * x * bubble])
+
+    # −Δu + ∇p, with −Δu = 32 (−y, x) and ∇p = (y, x)
+    def body_force(points):
+        x, y = points.T
+        return np.column_stack([-31. * y, 33. * x])
+
+    solution = LinearProblem(element, space, quadrature, body_force,
+                             walls=True, pressure_reference=(0., 0.),
+                             petsc_options_prefix='walls_').solve()
+
+    # Points on three circles inside the disk, away from the corners
+    angles = np.linspace(0., 2. * np.pi, 24, endpoint=False)
+    points = np.concatenate([
+        radius * np.column_stack([np.cos(angles), np.sin(angles)])
+        for radius in (.1, .4, .7)])
+    p = trace_at_points(element.p, space, solution, points)
+    exact = points.prod(axis=1)
+
+    assert np.abs(trace_at_points(element.u, space, solution, points)
+                  - velocity(points)).max() < 5e-3
+    assert np.abs(divergence_at_points(element.u, space, solution,
+                                       points)).max() < 1e-12
+    assert np.abs((p - p.mean()) - (exact - exact.mean())).max() < 2e-2
+
+
 def test_piola_spaces_take_the_galerkin_fluid_alone():
     """A velocity mapped by Piola is assembled by the Galerkin Stokes and
     Navier-Stokes elements alone, and refuses conditions shifted with the
@@ -1569,6 +1611,13 @@ def test_invalid_arguments():
         LinearProblem(fluid, vector, quadrature, force,
                       pressure_reference=(1., 1., 1.),
                       petsc_options_prefix=prefix)
+
+    # Walls hold a fluid on a divergence-conforming space alone
+    for physics, unknowns, source in ((element, space, ones),
+                                      (fluid, vector, force)):
+        with pytest.raises(ValueError):
+            LinearProblem(physics, unknowns, quadrature, source, walls=True,
+                          petsc_options_prefix=prefix)
 
     for viscosity, stabilization in ((0., 3.), (1., 0.), (0., None)):
         with pytest.raises(ValueError):
