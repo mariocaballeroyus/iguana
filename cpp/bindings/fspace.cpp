@@ -103,10 +103,13 @@ void fspace(py::module_& module)
     // with it
     py::class_<MixedFunctionSpace2d>(module, "MixedFunctionSpace2d")
         .def(py::init<
-                 std::vector<std::reference_wrapper<const FunctionSpace2d>>>(),
-             py::arg("fields"), py::keep_alive<1, 2>())
+                 std::vector<std::reference_wrapper<const FunctionSpace2d>>,
+                 bool>(),
+             py::arg("fields"), py::arg("piola") = false,
+             py::keep_alive<1, 2>())
         .def_property_readonly("num_fields",
                                &MixedFunctionSpace2d::num_fields)
+        .def_property_readonly("piola", &MixedFunctionSpace2d::piola)
         .def_property_readonly("num_dofs", &MixedFunctionSpace2d::num_dofs)
         .def("offset", &MixedFunctionSpace2d::offset, py::arg("field"));
 
@@ -123,10 +126,13 @@ void fspace(py::module_& module)
 
     py::class_<THBMixedFunctionSpace2d>(module, "THBMixedFunctionSpace2d")
         .def(py::init<std::vector<
-                 std::reference_wrapper<const THBFunctionSpace2d>>>(),
-             py::arg("fields"), py::keep_alive<1, 2>())
+                          std::reference_wrapper<const THBFunctionSpace2d>>,
+                      bool>(),
+             py::arg("fields"), py::arg("piola") = false,
+             py::keep_alive<1, 2>())
         .def_property_readonly("num_fields",
                                &THBMixedFunctionSpace2d::num_fields)
+        .def_property_readonly("piola", &THBMixedFunctionSpace2d::piola)
         .def_property_readonly("num_dofs",
                                &THBMixedFunctionSpace2d::num_dofs)
         .def("offset", &THBMixedFunctionSpace2d::offset, py::arg("field"));

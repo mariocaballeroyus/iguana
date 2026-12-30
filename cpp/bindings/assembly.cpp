@@ -139,8 +139,9 @@ void assembly(py::module_& module)
     // one, their base
     py::class_<NavierStokesElement2d, StokesElement2d>(
         module, "NavierStokesElement2d")
-        .def(py::init<double, double, double>(), py::arg("viscosity"),
-             py::arg("stabilization"), py::arg("reaction") = 0.);
+        .def(py::init<double, double, double, bool>(), py::arg("viscosity"),
+             py::arg("stabilization"), py::arg("reaction") = 0.,
+             py::arg("streamline_upwind") = true);
 
     py::class_<NavierStokesStabilizedElement2d,
                NavierStokesElement2d>(
@@ -158,6 +159,15 @@ void assembly(py::module_& module)
     py::class_<StokesElement2d::T, Flux2d>(stokes_element_2d, "T")
         .def(py::init<double, std::size_t, double>(), py::arg("viscosity"),
              py::arg("component"), py::arg("pressure") = 1.);
+
+    py::class_<StokesElement2d::Gradient, Trace2d>(stokes_element_2d,
+                                                   "Gradient")
+        .def(py::init<std::size_t, std::size_t>(), py::arg("component"),
+             py::arg("direction"));
+
+    py::class_<StokesElement2d::Divergence, Trace2d>(stokes_element_2d,
+                                                     "Divergence")
+        .def(py::init<>());
 
     py::class_<ElasticityElement2d> elasticity_element_2d(
         module, "ElasticityElement2d");
@@ -480,8 +490,9 @@ void assembly(py::module_& module)
     // one, their base
     py::class_<THBNavierStokesElement2d, THBStokesElement2d>(
         module, "THBNavierStokesElement2d")
-        .def(py::init<double, double, double>(), py::arg("viscosity"),
-             py::arg("stabilization"), py::arg("reaction") = 0.);
+        .def(py::init<double, double, double, bool>(), py::arg("viscosity"),
+             py::arg("stabilization"), py::arg("reaction") = 0.,
+             py::arg("streamline_upwind") = true);
 
     py::class_<THBNavierStokesStabilizedElement2d,
                THBNavierStokesElement2d>(
@@ -499,6 +510,15 @@ void assembly(py::module_& module)
     py::class_<THBStokesElement2d::T, THBFlux2d>(thb_stokes_element_2d, "T")
         .def(py::init<double, std::size_t, double>(), py::arg("viscosity"),
              py::arg("component"), py::arg("pressure") = 1.);
+
+    py::class_<THBStokesElement2d::Gradient, THBTrace2d>(
+        thb_stokes_element_2d, "Gradient")
+        .def(py::init<std::size_t, std::size_t>(), py::arg("component"),
+             py::arg("direction"));
+
+    py::class_<THBStokesElement2d::Divergence, THBTrace2d>(
+        thb_stokes_element_2d, "Divergence")
+        .def(py::init<>());
 
     py::class_<THBElasticityElement2d> thb_elasticity_element_2d(
         module, "THBElasticityElement2d");
