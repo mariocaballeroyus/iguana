@@ -559,9 +559,11 @@ public:
      * its own polynomial, are differentiated at the same points: each
      * component of the velocity once along its own direction and k times
      * across the face, the pressure k times across it, with k the degree of
-     * the pressure there. The patch maps the weights of the quadrature into
-     * face weights, and the local tangent couples the degrees of freedom of
-     * both cells
+     * the pressure there. On a space whose velocity Piola maps, every field
+     * is differentiated k times across the face, which gives the mapped
+     * divergence and pressure. The patch maps the weights of the quadrature
+     * into face weights, and the local tangent couples the degrees of
+     * freedom of both cells
      *
      * @param penalty Mixed ghost penalty whose local tangent is added
      * @param quadrature Quadrature over interior faces of the grid of the
@@ -569,12 +571,13 @@ public:
      * @param coefficients Coefficients of the unknowns of the system, one each
      *
      * @throws std::invalid_argument If the faces are not coupled, if the map
-     *         of the patch is not affine with a diagonal linear part, if the
-     *         patch is not a B-spline one, if the space does not have the n
-     *         components of the velocity and the pressure as its fields, if
-     *         it maps its velocity by Piola, if a knot vector of a field
-     *         repeats an interior knot, or if @p coefficients does not have
-     *         one entry per unknown
+     *         of the patch is not affine with a diagonal linear part, or
+     *         neither affine nor in closed form when the space maps its
+     *         velocity by Piola, if the patch is not a B-spline one, if the
+     *         space does not have the n components of the velocity and the
+     *         pressure as its fields, if a knot vector of a field repeats an
+     *         interior knot, or if @p coefficients does not have one entry
+     *         per unknown
      *
      * @pre As for the tangent of a ghost penalty
      */

@@ -1044,20 +1044,29 @@ void visit_mixed_ghost_faces(
             static_cast<std::size_t>(quadrature.directions()(face));
         const int degree = pressure.degrees()[direction];
 
-        // ∂ₙᵏ ∂_c u_c of each component c, its term of ∂ₙᵏ div u, then ∂ₙᵏ p
-        for (std::size_t field = 0; field <= n; ++field) {
-            orders[field].fill(0);
-            orders[field][direction] = degree;
-
-            if (field < n)
-                ++orders[field][field];
-        }
-
         points = quadrature.points().middleRows(first, count);
         before.reinit(cell_before, points);
         after.reinit(cell_after, points);
-        differentiate_values(before, orders);
-        differentiate_values(after, orders);
+
+        // A velocity mapped by Piola derives its divergence and its pressure
+        // with the fields across the face. Otherwise ∂ₙᵏ ∂_c u_c of each
+        // component c, its term of ∂ₙᵏ div u, then ∂ₙᵏ p
+        if (space.piola()) {
+            differentiate_values(before, direction, degree);
+            differentiate_values(after, direction, degree);
+        }
+        else {
+            for (std::size_t field = 0; field <= n; ++field) {
+                orders[field].fill(0);
+                orders[field][direction] = degree;
+
+                if (field < n)
+                    ++orders[field][field];
+            }
+
+            differentiate_values(before, orders);
+            differentiate_values(after, orders);
+        }
 
         // Face weights, the quadrature weights times the measure of the face
         // through the map, which is continuous across it
@@ -1309,24 +1318,31 @@ const Basis& mixed_ghost_basis(bool couple_faces,
         throw std::invalid_argument("Assembler: "
                                     "a ghost penalty needs the faces coupled");
 
-    if (space.piola())
-        throw std::invalid_argument("Assembler: "
-                                    "a ghost penalty needs a velocity mapped "
-                                    "component-wise");
+    if (space.piola()) {
+        // The divergence of a velocity mapped by Piola is physical on any map
+        // smooth across the knot lines, as an affine one or one in closed
+        // form
+        if (!patch.is_affine() && patch.has_control_points())
+            throw std::invalid_argument("Assembler: "
+                                        "a mixed ghost penalty needs an "
+                                        "affine patch or a map in closed "
+                                        "form");
+    }
+    else {
+        // On a diagonal map the derivatives along the directions add up into
+        // the physical divergence, the map fitted to the control points
+        // within rounding
+        using Scalar = typename Basis::Scalar;
+        const Eigen::Matrix<Scalar, n, Basis::dimension>& linear =
+            patch.linear_part();
+        const bool diagonal =
+            linear.isDiagonal(4096 * std::numeric_limits<Scalar>::epsilon());
 
-    // On a diagonal map the derivatives along the directions add up into
-    // the physical divergence, the map fitted to the control points within
-    // rounding
-    using Scalar = typename Basis::Scalar;
-    const Eigen::Matrix<Scalar, n, Basis::dimension>& linear =
-        patch.linear_part();
-    const bool diagonal =
-        linear.isDiagonal(4096 * std::numeric_limits<Scalar>::epsilon());
-
-    if (!patch.is_affine() || !diagonal)
-        throw std::invalid_argument("Assembler: "
-                                    "a mixed ghost penalty needs an affine "
-                                    "patch with a diagonal map");
+        if (!patch.is_affine() || !diagonal)
+            throw std::invalid_argument("Assembler: "
+                                        "a mixed ghost penalty needs an "
+                                        "affine patch with a diagonal map");
+    }
 
     if (space.num_fields() != n + 1)
         throw std::invalid_argument("Assembler: "
