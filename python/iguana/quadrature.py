@@ -246,8 +246,9 @@ class QuadratureBoundary:
 
         Args:
             patch: The background patch, a planar patch. For a boundary of
-                curves or a shift its map must be affine, such as that of
-                a rectangle from `create_rectangle`.
+                curves its map must be affine, such as that of a rectangle
+                from `create_rectangle`, and for a shift affine or that of a
+                disk from `create_disk`.
             boundary: The boundary, made of curves in the plane of the
                 patch, or the surrogate boundary of its inside cells.
             num_points: Number of points on each piece or face.
@@ -265,10 +266,11 @@ class QuadratureBoundary:
                 in the plane.
             ValueError: If a surrogate boundary lies on another patch, if
                 the map of the patch is not affine for a boundary of
-                curves or a shift, if the knot vector of a face is not
-                clamped, if the number of points lies outside [1, 8], if
-                a boundary of curves is shifted, if an order is given
-                without a shift, or if the order is negative.
+                curves, or neither affine nor that of a disk for a shift, if
+                the knot vector of a face is not clamped, if the number of
+                points lies outside [1, 8], if a boundary of curves is
+                shifted, if an order is given without a shift, or if the
+                order is negative.
         """
         if not isinstance(patch, PlanarPatch):
             raise TypeError('the patch must be a planar patch')
