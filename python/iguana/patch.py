@@ -529,7 +529,11 @@ def create_disk(
     circle at 45, 135, 225 and 315 degrees, the two tangents of the map
     become parallel and its Jacobian vanishes. A field mapped by the
     Jacobian over its determinant grows without bound there, and the cells
-    around them are skewed.
+    around them are skewed. A fluid in the disk takes the `walls` of its
+    problem, which hold its velocity along every side of the square: only
+    so does a velocity mapped by Piola keep a finite viscous energy at the
+    corners. Its pressure is still unbounded near them, so the pressure and
+    the traction there are not meaningful.
 
     Args:
         radius: Radius R of the disk, positive.
