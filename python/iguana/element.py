@@ -282,7 +282,8 @@ class NavierStokesElement:
             return 'NavierStokesElement.P()'
 
     def __init__(self, viscosity: float, stabilization: float = 3.,
-                 pressure_stabilization: bool = False) -> None:
+                 pressure_stabilization: bool = False,
+                 streamline_upwind: bool = True) -> None:
         """Initialize the element of a fluid.
 
         The streamline-upwind term tests the residual of the momentum
@@ -294,6 +295,11 @@ class NavierStokesElement:
         and a grad-div term the continuity equation, by τ_C = h² / (c τ_M).
         At rest, these are the stabilization of `StokesElement`.
 
+        Without the streamline-upwind term, the element is the Galerkin
+        form of the problem, which the divergence-conforming spaces keep
+        stable without stabilizing, and the only one a space whose velocity
+        Piola maps assembles.
+
         With the velocity imposed on the whole boundary, the pressure is
         only determined up to a constant, which the system leaves free and
         a problem fixes by its `pressure_reference`.
@@ -304,10 +310,12 @@ class NavierStokesElement:
             pressure_stabilization: Whether to stabilize the pressure and
                 the divergence too, so that the velocity and the pressure
                 may share the functions of one space.
+            streamline_upwind: Whether to add the streamline-upwind term.
 
         Raises:
             ValueError: If the viscosity or the stabilization is not
-                positive.
+                positive, or if the pressure is stabilized without the
+                streamline-upwind term.
         """
         if not viscosity > 0.:
             raise ValueError('the viscosity must be positive')
@@ -315,9 +323,14 @@ class NavierStokesElement:
         if not stabilization > 0.:
             raise ValueError('the stabilization must be positive')
 
+        if pressure_stabilization and not streamline_upwind:
+            raise ValueError('the pressure stabilization needs the '
+                             'streamline-upwind term')
+
         self._viscosity = float(viscosity)
         self._stabilization = float(stabilization)
         self._pressure_stabilization = bool(pressure_stabilization)
+        self._streamline_upwind = bool(streamline_upwind)
 
     @property
     def viscosity(self) -> float:
@@ -333,6 +346,11 @@ class NavierStokesElement:
     def pressure_stabilization(self) -> bool:
         """Whether the pressure and the divergence are stabilized too."""
         return self._pressure_stabilization
+
+    @property
+    def streamline_upwind(self) -> bool:
+        """Whether the streamline-upwind term is added."""
+        return self._streamline_upwind
 
     @property
     def u(self) -> NavierStokesElement.U:
@@ -354,18 +372,22 @@ class NavierStokesElement:
         """The compiled element on a planar patch, the only one problems
         lie on so far, with the reaction of a step of backward Euler, the
         inverse of the step, none for the steady problem."""
-        name = ('NavierStokesStabilizedElement2d'
-                if self._pressure_stabilization else 'NavierStokesElement2d')
+        if self._pressure_stabilization:
+            return patch._cpp_class('NavierStokesStabilizedElement2d')(
+                self._viscosity, self._stabilization, reaction)
 
-        return patch._cpp_class(name)(self._viscosity, self._stabilization,
-                                      reaction)
+        return patch._cpp_class('NavierStokesElement2d')(
+            self._viscosity, self._stabilization, reaction,
+            self._streamline_upwind)
 
     def __repr__(self) -> str:
         pressure = (', pressure_stabilization=True'
                     if self._pressure_stabilization else '')
+        upwind = ('' if self._streamline_upwind
+                  else ', streamline_upwind=False')
 
         return (f'NavierStokesElement(viscosity={self._viscosity}, '
-                f'stabilization={self._stabilization}{pressure})')
+                f'stabilization={self._stabilization}{pressure}{upwind})')
 
 
 class ElasticityElement:

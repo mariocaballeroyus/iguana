@@ -233,6 +233,18 @@ class FunctionSpace:
 
         return np.flatnonzero(on_sides)
 
+    def _greville_points(self) -> npt.NDArray[np.float64]:
+        """Greville point of the function of each degree of freedom, of
+        shape `(num_dofs, 2)` in the parameter box, on a patch that is not
+        refined."""
+        abscissae = [np.array([knots[i + 1:i + degree + 1].mean()
+                               for i in range(len(knots) - degree - 1)])
+                     for degree, knots in zip(self._degrees, self._knots)]
+        nodes = np.meshgrid(*abscissae, indexing='ij')
+        points = np.column_stack([node.ravel(order='F') for node in nodes])
+
+        return points[self._cpp_object.functions]
+
     def _spans_patch_basis(self) -> bool:
         """Whether the basis of the space is that of its patch, of the
         same degrees and knots."""
@@ -297,21 +309,36 @@ class MixedFunctionSpace:
 
     _cpp_object: _cpp.MixedFunctionSpace2d | _cpp.THBMixedFunctionSpace2d
 
-    def __init__(self, fields: Sequence[FunctionSpace]) -> None:
+    def __init__(self, fields: Sequence[FunctionSpace],
+                 piola: bool = False) -> None:
         """Initialize the space of several fields.
 
         Each field takes a contiguous range of the degrees of freedom, from
         its offset, in the order of the fields.
 
+        The space of a fluid may map its velocity by the Piola transform,
+        u∘F = J û / det J, rather than component by component: the fields
+        are then the two components of the velocity in parameter space and
+        the pressure, mapped as p∘F = p̂ / det J. Both fields of the velocity
+        make up each of its components, and the divergence of the velocity,
+        (∂₁û₁ + ∂₂û₂) / det J, stays in the pressure space of a
+        divergence-conforming space on any map, such as that of a disk,
+        where the component-wise velocity loses it. On an affine map both
+        give the same velocities.
+
         Args:
             fields: The spaces of the fields, in the order of their degrees
                 of freedom, on one planar patch.
+            piola: Whether the Piola transform maps the velocity, the
+                fields then a component each of the velocity followed by the
+                pressure.
 
         Raises:
             TypeError: If a field is not a function space, or if the fields
                 do not lie on a planar patch.
-            ValueError: If there is no field, or if the fields do not lie on
-                one patch.
+            ValueError: If there is no field, if the fields do not lie on
+                one patch, or if a Piola space does not have three fields of
+                one component.
         """
         fields = tuple(fields)
 
@@ -332,13 +359,14 @@ class MixedFunctionSpace:
 
         self._fields = fields
         self._cpp_object = patch._cpp_class('MixedFunctionSpace2d')(
-            [field._cpp_object for field in fields])
+            [field._cpp_object for field in fields], piola=bool(piola))
 
     @classmethod
     def divergence_conforming(
         cls,
         patch: PlanarPatch,
         cell_types: Sequence[CellType] | None = None,
+        piola: bool = False,
     ) -> MixedFunctionSpace:
         """The divergence-conforming space of a fluid on a planar patch.
 
@@ -354,11 +382,16 @@ class MixedFunctionSpace:
         in the pressure space, and the boxes the patch is refined by keep
         it onto.
 
+        On a patch whose map is not affine, such as that of a disk, only the
+        velocity mapped by Piola stays divergence-free.
+
         Args:
             patch: The background patch, a planar patch with open knots.
             cell_types: The type of each element of the patch, with the
                 first direction running fastest. Without them, every cell
                 lies inside and every function gets a degree of freedom.
+            piola: Whether the Piola transform maps the velocity, rather
+                than each component of it.
 
         Returns:
             The space of the velocity and the pressure of the Galerkin
@@ -376,7 +409,7 @@ class MixedFunctionSpace:
 
         return cls([FunctionSpace(patch, cell_types, degrees=(p + 1, q)),
                     FunctionSpace(patch, cell_types, degrees=(p, q + 1)),
-                    FunctionSpace(patch, cell_types)])
+                    FunctionSpace(patch, cell_types)], piola=piola)
 
     @property
     def fields(self) -> tuple[FunctionSpace, ...]:
@@ -392,6 +425,11 @@ class MixedFunctionSpace:
     def num_dofs(self) -> int:
         """Number of degrees of freedom of all the fields."""
         return self._cpp_object.num_dofs
+
+    @property
+    def piola(self) -> bool:
+        """Whether the Piola transform maps the velocity."""
+        return self._cpp_object.piola
 
     @property
     def offsets(self) -> tuple[int, ...]:
@@ -432,8 +470,10 @@ class MixedFunctionSpace:
                                in zip(self._fields, coefficients)])
 
     def __repr__(self) -> str:
+        piola = ', piola=True' if self.piola else ''
+
         return (f'MixedFunctionSpace(num_dofs={self.num_dofs}, '
-                f'num_fields={len(self._fields)})')
+                f'num_fields={len(self._fields)}{piola})')
 
 
 def _bspline_basis(

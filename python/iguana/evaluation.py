@@ -6,8 +6,9 @@
 A problem returns the coefficients of its field. These functions read the
 field at points of its patch through the traces of its element, such as the
 velocity and the pressure of a fluid, and through their fluxes, such as its
-traction. The compiled traces need a build of iguana with PETSc, as the
-problems do.
+traction, and the velocity of a fluid through its gradient, divergence and
+vorticity, mapped by Piola when its space is. The compiled traces need a
+build of iguana with PETSc, as the problems do.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ def trace_at_points(
     Args:
         trace: The trace to evaluate, such as `fluid.u` or `fluid.p`.
         space: The space of the field, on a planar patch whose map is
-            affine, refined or not.
+            affine, refined or not, or that of a disk.
         coefficients: The coefficients of the field, as a problem returns
             them: of shape `(num_dofs,)`, or `(num_dofs, block_size)` for a
             space of several components, or those of each field of a mixed
@@ -65,8 +66,8 @@ def trace_at_points(
         ValueError: If the space does not hold the unknowns of the element
             of the trace, if the coefficients do not give every degree of
             freedom, if the points are not of the plane, if the map of the
-            patch is not affine, or if a point lies outside the patch or on
-            a cell outside the physical domain.
+            patch is neither affine nor that of a disk, or if a point lies
+            outside the patch or on a cell outside the physical domain.
     """
     compiled_space, patch, entries, points = _arguments(
         trace, space, coefficients, points)
@@ -98,7 +99,7 @@ def flux_at_points(
         trace: The trace whose flux to evaluate, such as `fluid.u` for the
             traction.
         space: The space of the field, on a planar patch whose map is
-            affine.
+            affine or that of a disk.
         coefficients: The coefficients of the field, as a problem returns
             them: of shape `(num_dofs,)`, or `(num_dofs, block_size)` for a
             space of several components, or those of each field of a mixed
@@ -118,9 +119,9 @@ def flux_at_points(
         ValueError: If the space does not hold the unknowns of the element
             of the trace, if the coefficients do not give every degree of
             freedom, if the points are not of the plane, if the normals are
-            not one per point, if the map of the patch is not affine, or if
-            a point lies outside the patch or on a cell outside the physical
-            domain.
+            not one per point, if the map of the patch is neither affine nor
+            that of a disk, or if a point lies outside the patch or on a
+            cell outside the physical domain.
     """
     compiled_space, patch, entries, points = _arguments(
         trace, space, coefficients, points)
@@ -137,6 +138,133 @@ def flux_at_points(
         _cpp.flux_at_points(compiled_space, patch, compiled, entries, points,
                             normals)
         for compiled in trace._cpp_fluxes(space.patch)])
+
+
+def gradient_at_points(
+    trace: StokesElement.U | NavierStokesElement.U,
+    space: FunctionSpace | MixedFunctionSpace,
+    coefficients: npt.ArrayLike | Sequence[npt.ArrayLike],
+    points: npt.ArrayLike,
+) -> npt.NDArray[np.float64]:
+    """Gradient of the velocity of a fluid at points of its patch.
+
+    Each point takes the cell holding it, as for `trace_at_points`. On a
+    space whose velocity Piola maps, the gradient is that of the mapped
+    velocity, through the derivatives of the map.
+
+    Args:
+        trace: The velocity of the fluid, such as `fluid.u`.
+        space: The space of the fluid, on a planar patch whose map is
+            affine or that of a disk.
+        coefficients: The coefficients of the field, as for
+            `trace_at_points`.
+        points: The points in the patch, of shape `(num_points, 2)`.
+
+    Returns:
+        The derivative of each component a of the velocity along each
+        coordinate b, ∂u_a / ∂x_b at `[:, a, b]`, of shape
+        `(num_points, 2, 2)`.
+
+    Raises:
+        TypeError: If the trace is not the velocity of a fluid, or as
+            `trace_at_points` does.
+        ValueError: As `trace_at_points` does.
+    """
+    compiled_space, patch, entries, points = _velocity_arguments(
+        trace, space, coefficients, points)
+    element = space.patch._cpp_class('StokesElement2d')
+    derivatives = [
+        _cpp.trace_at_points(compiled_space, patch,
+                             element.Gradient(component, direction), entries,
+                             points)
+        for component in range(2) for direction in range(2)]
+
+    return np.stack(derivatives, axis=1).reshape(len(points), 2, 2)
+
+
+def divergence_at_points(
+    trace: StokesElement.U | NavierStokesElement.U,
+    space: FunctionSpace | MixedFunctionSpace,
+    coefficients: npt.ArrayLike | Sequence[npt.ArrayLike],
+    points: npt.ArrayLike,
+) -> npt.NDArray[np.float64]:
+    """Divergence of the velocity of a fluid at points of its patch.
+
+    On a space whose velocity Piola maps it is (∂₁û₁ + ∂₂û₂) / det J, which
+    vanishes to rounding for a divergence-free velocity of a
+    divergence-conforming space on any map. Each point takes the cell
+    holding it, as for `trace_at_points`.
+
+    Args:
+        trace: The velocity of the fluid, such as `fluid.u`.
+        space: The space of the fluid, on a planar patch whose map is
+            affine or that of a disk.
+        coefficients: The coefficients of the field, as for
+            `trace_at_points`.
+        points: The points in the patch, of shape `(num_points, 2)`.
+
+    Returns:
+        The divergence at the points, of shape `(num_points,)`.
+
+    Raises:
+        TypeError: If the trace is not the velocity of a fluid, or as
+            `trace_at_points` does.
+        ValueError: As `trace_at_points` does.
+    """
+    compiled_space, patch, entries, points = _velocity_arguments(
+        trace, space, coefficients, points)
+    divergence = space.patch._cpp_class('StokesElement2d').Divergence()
+
+    return _cpp.trace_at_points(compiled_space, patch, divergence, entries,
+                                points)
+
+
+def vorticity_at_points(
+    trace: StokesElement.U | NavierStokesElement.U,
+    space: FunctionSpace | MixedFunctionSpace,
+    coefficients: npt.ArrayLike | Sequence[npt.ArrayLike],
+    points: npt.ArrayLike,
+) -> npt.NDArray[np.float64]:
+    """Vorticity of the velocity of a fluid at points of its patch,
+    ∂u₂/∂x − ∂u₁/∂y, from its gradient as `gradient_at_points` gives it.
+
+    Args:
+        trace: The velocity of the fluid, such as `fluid.u`.
+        space: The space of the fluid, on a planar patch whose map is
+            affine or that of a disk.
+        coefficients: The coefficients of the field, as for
+            `trace_at_points`.
+        points: The points in the patch, of shape `(num_points, 2)`.
+
+    Returns:
+        The vorticity at the points, of shape `(num_points,)`.
+
+    Raises:
+        TypeError: If the trace is not the velocity of a fluid, or as
+            `trace_at_points` does.
+        ValueError: As `trace_at_points` does.
+    """
+    gradient = gradient_at_points(trace, space, coefficients, points)
+
+    return gradient[:, 1, 0] - gradient[:, 0, 1]
+
+
+def _velocity_arguments(
+    trace: StokesElement.U | NavierStokesElement.U,
+    space: FunctionSpace | MixedFunctionSpace,
+    coefficients: npt.ArrayLike | Sequence[npt.ArrayLike],
+    points: npt.ArrayLike,
+) -> tuple[_cpp.MixedFunctionSpace2d | _cpp.THBMixedFunctionSpace2d,
+           _cpp.PlanarPatch | _cpp.THBPlanarPatch, npt.NDArray[np.float64],
+           npt.NDArray[np.float64]]:
+    """Arguments of an evaluation of the velocity of a fluid, checked as
+    `_arguments` checks them."""
+    arguments = _arguments(trace, space, coefficients, points)
+
+    if not isinstance(trace, StokesElement.U):
+        raise TypeError('the trace must be the velocity of a fluid')
+
+    return arguments
 
 
 def _arguments(

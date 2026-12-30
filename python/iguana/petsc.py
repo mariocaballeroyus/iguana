@@ -95,6 +95,12 @@ class _Problem:
                 and isinstance(space, MixedFunctionSpace)):
             raise ValueError('a solid takes the components of one field')
 
+        # The Galerkin forms alone read a velocity mapped by Piola
+        if (isinstance(space, MixedFunctionSpace) and space.piola
+                and not _galerkin(element)):
+            raise ValueError('a velocity mapped by Piola needs the Galerkin '
+                             'Stokes or Navier-Stokes element')
+
         # Boundaries and faces lie in the plane, and so do the problems so far
         patch = space.patch
 
@@ -388,7 +394,10 @@ class LinearProblem(_Problem):
                 or a `MixedGhostPenalty` on a patch whose map is not affine
                 with a diagonal linear part, or on a space that repeats an
                 interior knot or without a field for each component of the
-                velocity and one for the pressure.
+                velocity and one for the pressure, or if a space whose
+                velocity Piola maps is given with an element other than the
+                Galerkin Stokes or Navier-Stokes one, with a ghost penalty or
+                with a condition shifted to a boundary.
         """
         # Taken at rest, where its convection vanishes
         if isinstance(element, NavierStokesElement):
@@ -662,7 +671,10 @@ class NonlinearProblem(_Problem):
                 a patch whose map is not affine with a diagonal linear part,
                 or on a space that repeats an interior knot or without a
                 field for each component of the velocity and one for the
-                pressure.
+                pressure, or if a space whose velocity Piola maps is given
+                with an element other than the Galerkin Stokes or
+                Navier-Stokes one, with a ghost penalty or with a condition
+                shifted to a boundary.
         """
         conditions = list(conditions)
 
@@ -883,6 +895,18 @@ def _check_terms(
                              'patch of the space')
 
 
+def _galerkin(
+    element: PoissonElement | StokesElement | ElasticityElement,
+) -> bool:
+    """Whether an element is the Galerkin Stokes or Navier-Stokes one, the
+    only ones that assemble a velocity mapped by Piola."""
+    if isinstance(element, NavierStokesElement):
+        return (not element.pressure_stabilization
+                and not element.streamline_upwind)
+
+    return isinstance(element, StokesElement) and element.stabilization is None
+
+
 def _held(
     element: PoissonElement | StokesElement | ElasticityElement,
     space: FunctionSpace | MixedFunctionSpace,
@@ -933,7 +957,8 @@ def _pinned(
     pressure_reference: npt.ArrayLike,
 ) -> int:
     """Row of the system of the pressure pinned near a reference point, that
-    of the function whose control point lies nearest."""
+    of the function whose control point lies nearest, or the image of its
+    Greville point on a patch mapped in closed form."""
     if element._pressure_component is None:
         raise ValueError('a pressure reference needs an element with a '
                          'pressure')
@@ -952,7 +977,14 @@ def _pinned(
         field, offset = space.fields[component], space.offsets[component]
         component = 0
 
-    distances = np.linalg.norm(field.control_points - point, axis=1)
+    # The control points of the functions, or the images of their Greville
+    # points through a map in closed form, which has none
+    if field.patch.closed_form:
+        anchors = field.patch.map_points(field._greville_points())
+    else:
+        anchors = field.control_points
+
+    distances = np.linalg.norm(anchors - point, axis=1)
     nearest = int(np.argmin(distances))
 
     return offset + field.block_size * nearest + component

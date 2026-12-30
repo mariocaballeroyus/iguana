@@ -17,7 +17,9 @@ from iguana.condition import (Derivatives, LagrangeMultiplierCondition,
 from iguana.element import (ElasticityElement, NavierStokesElement,
                             PoissonElement, StokesElement)
 from iguana.embedding import CellType, SurrogateBoundary, classify_cells
-from iguana.evaluation import flux_at_points, trace_at_points
+from iguana.evaluation import (divergence_at_points, flux_at_points,
+                               gradient_at_points, trace_at_points,
+                               vorticity_at_points)
 from iguana.fspace import FunctionSpace, MixedFunctionSpace
 from iguana.grid import HierarchicalGrid
 from iguana.patch import (CurvePatch, PlanarPatch, SurfacePatch, VolumePatch,
@@ -40,4 +42,5 @@ __all__ = ['Boundary', 'CellType', 'CurvePatch', 'Derivatives',
            'SurrogateBoundary',
            'VolumeGhostPenalty', 'VolumePatch', 'classify_cells',
            'create_box', 'create_curve', 'create_disk', 'create_rectangle',
-           'create_surface', 'flux_at_points', 'trace_at_points']
+           'create_surface', 'divergence_at_points', 'flux_at_points',
+           'gradient_at_points', 'trace_at_points', 'vorticity_at_points']
