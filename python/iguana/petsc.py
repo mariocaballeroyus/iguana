@@ -65,6 +65,7 @@ class _Problem:
         stabilizations: Sequence[GhostPenalty | VolumeGhostPenalty
                                  | MixedGhostPenalty],
         pressure_reference: npt.ArrayLike | None,
+        walls: bool,
         fixed: tuple[npt.ArrayLike, npt.ArrayLike] | None,
         reaction: float = 0.,
     ) -> None:
@@ -183,12 +184,12 @@ class _Problem:
                                    for kind in compiled
                                    for condition in kind))
 
-        self._held = _held(element, space, pressure_reference, fixed,
+        self._held = _held(element, space, pressure_reference, walls, fixed,
                            self._num_entries)
 
-        # The fixed entries come first, before a pinned pressure
-        self._num_fixed = (self._held[0].size
-                           - (pressure_reference is not None))
+        # The fixed entries come first, before the walls and a pinned
+        # pressure
+        self._num_fixed = 0 if fixed is None else np.size(fixed[0])
 
         # The tangent of the stabilizations at zero coefficients, which the
         # assembler keeps and starts every assembly of the tangent from,
@@ -287,6 +288,7 @@ class LinearProblem(_Problem):
                                  | MixedGhostPenalty] = (),
         step: float | None = None,
         pressure_reference: npt.ArrayLike | None = None,
+        walls: bool = False,
         fixed: tuple[npt.ArrayLike, npt.ArrayLike] | None = None,
         petsc_options: dict[str, object] | None = None,
     ) -> None:
@@ -314,6 +316,15 @@ class LinearProblem(_Problem):
         the same way: the pressure of the function whose control point lies
         nearest the reference is held at zero. Any point serves, the
         constant being the same everywhere.
+
+        Fixed walls may hold a fluid on a divergence-conforming space along
+        the whole boundary of the patch: every velocity function that does
+        not vanish there is held at zero. A velocity mapped by Piola on the
+        map of a disk needs them, as only so does its viscous energy stay
+        finite at the corners of the square. Every divergence then vanishes
+        at those corners, where the pressure functions of the corners alone
+        do not, so they are held at zero too, and a pressure reference
+        still fixes the constant.
 
         Args:
             element: The element stating the problem, a Poisson, a Stokes
@@ -355,6 +366,9 @@ class LinearProblem(_Problem):
             pressure_reference: The point near which the pressure is zero,
                 of shape `(2,)`, for an element with a pressure. Without it,
                 nothing fixes the constant pressure.
+            walls: Whether fixed walls hold the velocity of a fluid on a
+                divergence-conforming space along the whole boundary of the
+                patch, with the pressure at its corners.
             fixed: The entries of the solution held at values, as a pair of
                 their indices and their values, each of shape
                 `(num_fixed,)`. An entry is a degree of freedom times the
@@ -389,8 +403,10 @@ class LinearProblem(_Problem):
                 shifted with the equation, if a pressure reference is
                 given for an element without a pressure or is not a point of
                 the plane, if the fixed entries are not a pair of indices
-                inside the system, each once, and one value each, or if a
-                `GhostPenalty` is given on a patch whose map is neither
+                inside the system and one value each, if walls are given
+                without a fluid on a divergence-conforming space, if an
+                entry is held twice, or if a `GhostPenalty` is given on a
+                patch whose map is neither
                 affine nor that of a disk, or a `MixedGhostPenalty` on a
                 patch whose map is not affine with a diagonal linear part,
                 nor for a velocity mapped by Piola affine or that of a disk,
@@ -411,7 +427,8 @@ class LinearProblem(_Problem):
         super().__init__(element, space, quadrature, source,
                          cell_weights=cell_weights, conditions=conditions,
                          stabilizations=stabilizations,
-                         pressure_reference=pressure_reference, fixed=fixed)
+                         pressure_reference=pressure_reference, walls=walls,
+                         fixed=fixed)
 
         if step is not None and not step > 0.:
             raise ValueError('the time step must be positive')
@@ -577,6 +594,7 @@ class NonlinearProblem(_Problem):
                                  | MixedGhostPenalty] = (),
         step: float | None = None,
         pressure_reference: npt.ArrayLike | None = None,
+        walls: bool = False,
         fixed: tuple[npt.ArrayLike, npt.ArrayLike] | None = None,
         petsc_options: dict[str, object] | None = None,
     ) -> None:
@@ -602,8 +620,9 @@ class NonlinearProblem(_Problem):
         residual holds (u − u_p) / step, as the mass of a linear problem
         does. A step of 2 Δt / 3 from (4 uⁿ − uⁿ⁻¹) / 3 is a step of BDF2.
 
-        Entries are held at values, and a pressure reference fixes the
-        constant pressure, as for a linear problem: the held entries stay
+        Entries are held at values, walls hold a fluid, and a pressure
+        reference fixes the constant pressure, as for a linear problem: the
+        held entries stay
         at their values, their residuals the distances from them and their
         rows and columns of the tangent those of the identity.
 
@@ -636,6 +655,8 @@ class NonlinearProblem(_Problem):
             pressure_reference: The point near which the pressure is zero,
                 of shape `(2,)`, for an element with a pressure. Without it,
                 nothing fixes the constant pressure.
+            walls: Whether fixed walls hold the velocity of a fluid, as for
+                a linear problem.
             fixed: The entries of the solution held at values, as a pair of
                 their indices and their values, as for a linear problem.
                 Without them, no entry is held.
@@ -668,9 +689,11 @@ class NonlinearProblem(_Problem):
                 without them, if the time step is not positive, if a
                 pressure reference is given for an element without a
                 pressure or is not a point of the plane, if the fixed
-                entries are not a pair of indices inside the system, each
-                once, and one value each, or if a `GhostPenalty` is given on
-                a patch whose map is neither affine nor that of a disk, or a
+                entries are not a pair of indices inside the system and one
+                value each, if walls are given without a fluid on a
+                divergence-conforming space, if an entry is held twice, or
+                if a `GhostPenalty` is given on a patch whose map is neither
+                affine nor that of a disk, or a
                 `MixedGhostPenalty` on a patch whose map is not affine with a
                 diagonal linear part, nor for a velocity mapped by Piola
                 affine or that of a disk, or on a space that repeats an
@@ -708,7 +731,8 @@ class NonlinearProblem(_Problem):
         super().__init__(element, space, quadrature, source,
                          cell_weights=cell_weights, conditions=conditions,
                          stabilizations=stabilizations,
-                         pressure_reference=pressure_reference, fixed=fixed,
+                         pressure_reference=pressure_reference, walls=walls,
+                         fixed=fixed,
                          reaction=0. if step is None else 1. / step)
 
         # The velocity of the previous solution, zero at first, which each
@@ -917,13 +941,14 @@ def _held(
     element: PoissonElement | StokesElement | ElasticityElement,
     space: FunctionSpace | MixedFunctionSpace,
     pressure_reference: npt.ArrayLike | None,
+    walls: bool,
     fixed: tuple[npt.ArrayLike, npt.ArrayLike] | None,
     num_entries: int,
 ) -> tuple[npt.NDArray[np.integer], npt.NDArray[np.float64]]:
-    """Entries of the system held at values, the fixed ones at theirs and
-    the pressure pinned near a reference point, that of the function whose
-    control point lies nearest, at zero, checked to lie in the system, each
-    once."""
+    """Entries of the system held at values: the fixed ones at theirs, then
+    those of the walls of a fluid and the pressure pinned near a reference
+    point, that of the function whose control point lies nearest, at zero,
+    checked to lie in the system, each once."""
     entries = np.zeros(0, dtype=PETSc.IntType)
     values = np.zeros(0)
 
@@ -946,6 +971,11 @@ def _held(
                              or entries.max() >= num_entries):
             raise ValueError('the fixed entries must lie in the system')
 
+    if walls:
+        held = _walls(element, space)
+        entries = np.append(entries, held).astype(PETSc.IntType)
+        values = np.append(values, np.zeros(len(held)))
+
     if pressure_reference is not None:
         pinned = _pinned(element, space, pressure_reference)
         entries = np.append(entries, pinned).astype(PETSc.IntType)
@@ -955,6 +985,37 @@ def _held(
         raise ValueError('an entry can be held only once')
 
     return entries, values
+
+
+def _walls(
+    element: PoissonElement | StokesElement | ElasticityElement,
+    space: FunctionSpace | MixedFunctionSpace,
+) -> npt.NDArray[np.integer]:
+    """Rows of the system that the walls of a fluid on a
+    divergence-conforming space hold at zero: those of every velocity
+    function that does not vanish on the boundary of the patch, and those
+    of the pressure functions at its corners, where every divergence of the
+    held velocity vanishes and they alone do not."""
+    pressure = element._pressure_component
+
+    # A field of one component for each component of the velocity and for
+    # the pressure
+    if (pressure is None or not isinstance(space, MixedFunctionSpace)
+            or len(space.fields) != 3
+            or any(field.block_size != 1 for field in space.fields)):
+        raise ValueError('walls need a fluid on a divergence-conforming '
+                         'space')
+
+    entries = [space.offsets[component]
+               + space.fields[component].boundary_dofs
+               for component in range(3) if component != pressure]
+
+    # The functions first or last along both directions
+    field = space.fields[pressure]
+    corners = np.intersect1d(field.side_dofs(0), field.side_dofs(1))
+    entries.append(space.offsets[pressure] + corners)
+
+    return np.concatenate(entries).astype(PETSc.IntType)
 
 
 def _pinned(
