@@ -234,8 +234,10 @@ class QuadratureBoundary:
         Gauss-Legendre rule of its own along its face, so that the points
         follow the curves as they are. On a refined patch, the knot lines
         are those of the finest level of its grid, and each piece goes to
-        the active element covering it. The faces of a surrogate boundary
-        are whole sides of cells, each carrying the rule.
+        the active element covering it. On the map of a disk, they are
+        divided where they cross the images of the knot lines, and each
+        point is pulled back through its inverse. The faces of a surrogate
+        boundary are whole sides of cells, each carrying the rule.
 
         A quadrature of a surrogate boundary can be shifted towards the
         true boundary, as the shifted boundary method does. Each point is
@@ -246,9 +248,9 @@ class QuadratureBoundary:
 
         Args:
             patch: The background patch, a planar patch. For a boundary of
-                curves its map must be affine, such as that of a rectangle
-                from `create_rectangle`, and for a shift affine or that of a
-                disk from `create_disk`.
+                curves or a shift its map must be affine, such as that of a
+                rectangle from `create_rectangle`, or that of a disk from
+                `create_disk`.
             boundary: The boundary, made of curves in the plane of the
                 patch, or the surrogate boundary of its inside cells.
             num_points: Number of points on each piece or face.
@@ -265,12 +267,11 @@ class QuadratureBoundary:
                 surrogate boundary, or if the shift is not made of curves
                 in the plane.
             ValueError: If a surrogate boundary lies on another patch, if
-                the map of the patch is not affine for a boundary of
-                curves, or neither affine nor that of a disk for a shift, if
-                the knot vector of a face is not clamped, if the number of
-                points lies outside [1, 8], if a boundary of curves is
-                shifted, if an order is given without a shift, or if the
-                order is negative.
+                the map of the patch is neither affine nor that of a disk
+                for a boundary of curves or a shift, if the knot vector of a
+                face is not clamped, if the number of points lies outside
+                [1, 8], if a boundary of curves is shifted, if an order is
+                given without a shift, or if the order is negative.
         """
         if not isinstance(patch, PlanarPatch):
             raise TypeError('the patch must be a planar patch')
