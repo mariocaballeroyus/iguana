@@ -722,7 +722,8 @@ class SkeletonNitscheCondition:
         Taylor series of the functions of each cell less the terms of the
         residual there, which take the source at the face point. The source
         must then extend smoothly beyond the domain, to the face points
-        outside it.
+        outside it. A velocity mapped by Piola takes the Taylor series alone
+        so far, mapped at the closest point.
 
         The series takes the derivatives of the source, given in one of two
         ways:
@@ -749,8 +750,8 @@ class SkeletonNitscheCondition:
             trace: The trace whose values are imposed, such as the field u
                 of `PoissonElement`, the velocity u of `StokesElement` or
                 the displacement u of `ElasticityElement`.
-            patch: The background patch, a planar patch with an affine map,
-                whose elements are the cells.
+            patch: The background patch, a planar patch with an affine map
+                or that of a disk, whose elements are the cells.
             cell_types: The type of each element of the patch, with the
                 first direction running fastest.
             boundary: The true boundary, made of curves in the plane of the
@@ -794,17 +795,17 @@ class SkeletonNitscheCondition:
                 refined patch, whose shift with the equation is not
                 available so far.
             ValueError: If there is not one cell type per element, if the
-                map of the patch is not affine, if the values are not those
-                of the trace at each point, if the penalty is negative, or
-                zero for the symmetric method, if the order is negative, if
-                the center is neither the boundary nor the surrogate, if the
-                number of points is not positive, if a trace other than the
-                velocity of a fluid leaves out the pressure, or, with a
-                source, if the trace is that of a solid or of a
-                Navier-Stokes element, if it does not
-                give each point the values of the source, its derivatives
-                one per term of their order, or if an interpolated source
-                needs derivatives above the degree of the patch.
+                map of the patch is neither affine nor that of a disk, if the
+                values are not those of the trace at each point, if the
+                penalty is negative, or zero for the symmetric method, if the
+                order is negative, if the center is neither the boundary nor
+                the surrogate, if the number of points is not positive, if a
+                trace other than the velocity of a fluid leaves out the
+                pressure, or, with a source, if the trace is that of a solid
+                or of a Navier-Stokes element, if it does not give each point
+                the values of the source, its derivatives one per term of
+                their order, or if an interpolated source needs derivatives
+                above the degree of the patch.
         """
         if not isinstance(trace, _TRACES):
             raise TypeError('the trace must be the trace of an element')

@@ -24,8 +24,9 @@ namespace
  *        cell, a row per function of every field and a column per point
  *
  * @details The rows of the velocity hold the terms of the divergence, each
- *          in those of its own component, and zero pressure; the rows of the
- *          pressure hold zero divergence and the derived pressure
+ *          in those of its own component, or the divergences of the
+ *          velocity functions mapped by Piola, and zero pressure; the rows
+ *          of the pressure hold zero divergence and the derived pressure
  */
 template<typename Basis, std::size_t n>
 void divergence_and_pressure(
@@ -41,6 +42,14 @@ void divergence_and_pressure(
     const Eigen::Index points = values.values(0).cols();
     divergence.setZero(rows, points);
     pressure.setZero(rows, points);
+
+    // A velocity mapped by Piola holds its divergence and its pressure
+    if (values.piola()) {
+        const Eigen::Index velocity = values.velocity_divergences().rows();
+        divergence.topRows(velocity) = values.velocity_divergences();
+        pressure.bottomRows(rows - velocity) = values.pressure_values();
+        return;
+    }
 
     Eigen::Index row = 0;
 

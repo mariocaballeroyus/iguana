@@ -345,11 +345,11 @@ class LinearProblem(_Problem):
                 need them.
             stabilizations: Ghost penalties on traces of the element across
                 the faces of the cells of the patch of the space, which need
-                an affine map. They extend the field beyond the physical
-                domain, as a space keeping the functions of every cell
-                needs, the velocity and the pressure of a fluid each by its
-                own, or the pressure of a divergence-conforming space by a
-                mixed ghost penalty instead.
+                an affine map or that of a disk. They extend the field beyond
+                the physical domain, as a space keeping the functions of
+                every cell needs, the velocity and the pressure of a fluid
+                each by its own, or the pressure of a divergence-conforming
+                space by a mixed ghost penalty instead.
             step: The time step of backward Euler, positive. Without it, the
                 problem is steady.
             pressure_reference: The point near which the pressure is zero,
@@ -390,14 +390,17 @@ class LinearProblem(_Problem):
                 given for an element without a pressure or is not a point of
                 the plane, if the fixed entries are not a pair of indices
                 inside the system, each once, and one value each, or if a
-                `GhostPenalty` is given on a patch whose map is not affine,
-                or a `MixedGhostPenalty` on a patch whose map is not affine
-                with a diagonal linear part, or on a space that repeats an
-                interior knot or without a field for each component of the
-                velocity and one for the pressure, or if a space whose
-                velocity Piola maps is given with an element other than the
-                Galerkin Stokes or Navier-Stokes one, with a ghost penalty or
-                with a condition shifted to a boundary.
+                `GhostPenalty` is given on a patch whose map is neither
+                affine nor that of a disk, or a `MixedGhostPenalty` on a
+                patch whose map is not affine with a diagonal linear part,
+                nor for a velocity mapped by Piola affine or that of a disk,
+                or on a space that repeats an interior knot or without a
+                field for each component of the velocity and one for the
+                pressure, or if a space whose velocity Piola maps is given
+                with an element other than the Galerkin Stokes or
+                Navier-Stokes one, with a `VolumeGhostPenalty` on a patch
+                whose map is neither affine nor that of a disk, or with a
+                condition shifted with the equation.
         """
         # Taken at rest, where its convection vanishes
         if isinstance(element, NavierStokesElement):
@@ -667,14 +670,17 @@ class NonlinearProblem(_Problem):
                 pressure or is not a point of the plane, if the fixed
                 entries are not a pair of indices inside the system, each
                 once, and one value each, or if a `GhostPenalty` is given on
-                a patch whose map is not affine, or a `MixedGhostPenalty` on
-                a patch whose map is not affine with a diagonal linear part,
-                or on a space that repeats an interior knot or without a
-                field for each component of the velocity and one for the
-                pressure, or if a space whose velocity Piola maps is given
-                with an element other than the Galerkin Stokes or
-                Navier-Stokes one, with a ghost penalty or with a condition
-                shifted to a boundary.
+                a patch whose map is neither affine nor that of a disk, or a
+                `MixedGhostPenalty` on a patch whose map is not affine with a
+                diagonal linear part, nor for a velocity mapped by Piola
+                affine or that of a disk, or on a space that repeats an
+                interior knot or without a field for each component of the
+                velocity and one for the pressure, or if a space whose
+                velocity Piola maps is given with an element other than the
+                Galerkin Stokes or Navier-Stokes one, with a
+                `VolumeGhostPenalty` on a patch whose map is neither affine
+                nor that of a disk, or with a condition shifted with the
+                equation.
         """
         conditions = list(conditions)
 

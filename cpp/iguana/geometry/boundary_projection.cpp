@@ -142,13 +142,23 @@ BoundaryProjection<typename Basis::Scalar> project_closest_points(
 {
     using T = typename Basis::Scalar;
 
-    if (!patch.is_affine())
+    // The closest points are pulled back by inverting the map
+    if (!patch.is_affine() && patch.has_control_points())
         throw std::invalid_argument("project_closest_points: "
-                                    "the map of the patch must be affine");
+                                    "the map of the patch must be affine or "
+                                    "that of a disk");
 
-    // Use the patch for the physical points, through the map, x = a + A xi
-    PointMatrix<T, 2> positions = points * patch.linear_part().transpose();
-    positions.rowwise() += patch.offset().transpose();
+    // The points in physical space, through the map, x = a + A xi on an
+    // affine one
+    PointMatrix<T, 2> positions;
+
+    if (patch.is_affine()) {
+        positions = points * patch.linear_part().transpose();
+        positions.rowwise() += patch.offset().transpose();
+    }
+    else {
+        patch.map_points(points, positions);
+    }
 
     // Closest points on the boundary in physical space
     BoundaryProjection<T> projection =

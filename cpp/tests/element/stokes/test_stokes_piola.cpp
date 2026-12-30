@@ -5,9 +5,11 @@
 
 #include <iguana/iguana.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <random>
 #include <stdexcept>
 #include <vector>
@@ -81,29 +83,63 @@ Eigen::VectorXd random_coefficients(Eigen::Index rows, std::mt19937& rng)
     return coefficients;
 }
 
+/// @brief Coefficients of t^p in B-splines of degree p, their blossom at
+///        the p knots after the first of each function: the product of
+///        those knots
+Eigen::VectorXd top_power(const iguana::BSpline<double>& bspline)
+{
+    const std::vector<double>& knots = bspline.knots().values();
+    const int degree = bspline.degree();
+    Eigen::VectorXd coefficients =
+        Eigen::VectorXd::Ones(std::ssize(knots) - degree - 1);
+
+    for (Eigen::Index function = 0; function < coefficients.size();
+         ++function) {
+        for (int knot = 1; knot <= degree; ++knot)
+            coefficients(function) *= knots[function + knot];
+    }
+
+    return coefficients;
+}
+
+/// @brief Divergence-conforming fields of degree two on cells of the disk
+///        of radius 1.5 about (0.3, −0.2), in a space whose velocity Piola
+///        maps
+struct DiskSpace
+{
+    explicit DiskSpace(int cells)
+        : bases(divergence_conforming(cells)),
+          patch(bases[2], iguana::MappingDisk<double>({.3, -.2}, 1.5)),
+          inside(std::vector<CellType>(cells * cells, CellType::inside)),
+          u_x(bases[0], inside), u_y(bases[1], inside),
+          pressure(bases[2], inside), space({u_x, u_y, pressure}, true)
+    {
+    }
+
+    std::array<Basis, 3> bases;
+    iguana::Patch<Basis, 2> patch;
+    CellClassification<double, 2> inside;
+    FunctionSpace<Basis> u_x;
+    FunctionSpace<Basis> u_y;
+    FunctionSpace<Basis> pressure;
+    Space space;
+};
+
 } // namespace
 
 TEST_CASE("Element values map the velocity of a Piola space onto the disk",
           "[piola]")
 {
     const int cells = 3;
-    const std::array<Basis, 3> bases = divergence_conforming(cells);
-    const iguana::Patch<Basis, 2> disk(
-        bases[2], iguana::MappingDisk<double>({.3, -.2}, 1.5));
-    const CellClassification<double, 2> inside(
-        std::vector<CellType>(cells * cells, CellType::inside));
-    const FunctionSpace<Basis> u_x(bases[0], inside);
-    const FunctionSpace<Basis> u_y(bases[1], inside);
-    const FunctionSpace<Basis> pressure(bases[2], inside);
-    const Space space({u_x, u_y, pressure}, true);
+    const DiskSpace disk(cells);
 
-    Values values(disk, space, {.physical_gradients = true});
+    Values values(disk.patch, disk.space, {.physical_gradients = true});
     std::mt19937 rng(3);
     const double step = 1e-6;
 
     for (int element = 0; element < cells * cells; ++element) {
         INFO("element " << element);
-        const Eigen::MatrixXd points = inner_points(bases[2], element);
+        const Eigen::MatrixXd points = inner_points(disk.bases[2], element);
         values.reinit(element, points);
 
         const Eigen::Index rows = values.velocity_values(0).rows();
@@ -141,7 +177,7 @@ TEST_CASE("Element values map the velocity of a Piola space onto the disk",
         }
 
         PointMatrix<double, 2> positions;
-        disk.position_on_element(element, points, positions);
+        disk.patch.position_on_element(element, points, positions);
 
         for (std::size_t m = 0; m < 2; ++m) {
             std::array<Eigen::MatrixXd, 2> moved;
@@ -150,7 +186,7 @@ TEST_CASE("Element values map the velocity of a Piola space onto the disk",
                 PointMatrix<double, 2> shifted = positions;
                 shifted.col(m).array() += side == 0 ? step : -step;
                 PointMatrix<double, 2> parameters;
-                disk.invert_points(shifted, parameters);
+                disk.patch.invert_points(shifted, parameters);
                 values.reinit(element, parameters);
 
                 moved[side].resize(2, points.rows());
@@ -167,6 +203,155 @@ TEST_CASE("Element values map the velocity of a Piola space onto the disk",
                 REQUIRE((differences.row(a).transpose() - gradient[a][m])
                             .cwiseAbs().maxCoeff()
                         < 1e-8);
+        }
+    }
+}
+
+TEST_CASE("Piola values shifted on the disk take the map at the shifted "
+          "points", "[piola]")
+{
+    const int cells = 3;
+    const DiskSpace disk(cells);
+    Values shifted(disk.patch, disk.space, {});
+    Values moved(disk.patch, disk.space, {});
+
+    // The order that reproduces the polynomials of every field, whose
+    // degrees are at most (3, 2)
+    const int order = 5;
+
+    for (int element = 0; element < cells * cells; ++element) {
+        INFO("element " << element);
+        const Eigen::MatrixXd points = inner_points(disk.bases[2], element);
+
+        // Towards the centre of the square by up to most of a cell, into
+        // the neighbouring cells
+        const Eigen::MatrixXd shifts =
+            .6 * (Eigen::MatrixXd::Constant(3, 2, .5) - points);
+        const Eigen::MatrixXd at = points + shifts;
+
+        shifted.reinit(element, points);
+        shifted.shift(shifts, order);
+        moved.reinit(element, at);
+
+        for (std::size_t component = 0; component < 2; ++component)
+            REQUIRE((shifted.velocity_values(component)
+                     - moved.velocity_values(component))
+                        .cwiseAbs().maxCoeff()
+                    < 1e-13);
+
+        REQUIRE((shifted.pressure_values() - moved.pressure_values())
+                    .cwiseAbs().maxCoeff()
+                < 1e-13);
+    }
+}
+
+TEST_CASE("Piola values differentiated across the faces of the disk jump "
+          "only where their fields do", "[piola]")
+{
+    const int cells = 3;
+    const DiskSpace disk(cells);
+    std::mt19937 rng(5);
+
+    // A monomial of the degrees of each field, one polynomial over the
+    // square, and random fields
+    std::array<Eigen::VectorXd, 3> polynomial;
+    std::array<Eigen::VectorXd, 3> random;
+
+    for (std::size_t field = 0; field < 3; ++field) {
+        const Eigen::VectorXd along_x = top_power(disk.bases[field].axis(0));
+        const Eigen::VectorXd along_y = top_power(disk.bases[field].axis(1));
+        polynomial[field].resize(along_x.size() * along_y.size());
+
+        for (Eigen::Index j = 0; j < along_y.size(); ++j) {
+            for (Eigen::Index i = 0; i < along_x.size(); ++i)
+                polynomial[field](i + along_x.size() * j) =
+                    along_x(i) * along_y(j);
+        }
+
+        random[field] = random_coefficients(polynomial[field].size(), rng);
+    }
+
+    // Coefficients of the functions of the fields [first, last) active on
+    // a cell, field after field
+    const auto gather = [&disk](const std::array<Eigen::VectorXd, 3>& c,
+                                int cell, std::size_t first,
+                                std::size_t last) {
+        std::vector<double> local;
+        Eigen::VectorXi actives;
+
+        for (std::size_t field = first; field < last; ++field) {
+            disk.bases[field].active_on_element(cell, actives);
+
+            for (const int function : actives)
+                local.push_back(c[field](function));
+        }
+
+        return Eigen::VectorXd(
+            Eigen::Map<Eigen::VectorXd>(local.data(), std::ssize(local)));
+    };
+
+    Values before(disk.patch, disk.space, {});
+    Values after(disk.patch, disk.space, {});
+
+    // The faces of the middle cell with the cells after it along each
+    // direction, at three points of each
+    for (std::size_t direction = 0; direction < 2; ++direction) {
+        const int middle = 4;
+        const int neighbour = direction == 0 ? 5 : 7;
+        Eigen::MatrixXd points(3, 2);
+
+        for (Eigen::Index point = 0; point < 3; ++point) {
+            points(point, direction) = 2. / 3.;
+            points(point, 1 - direction) = (1.2 + .3 * point) / 3.;
+        }
+
+        // The largest jumps of the velocity, its divergence and the
+        // pressure
+        const auto jumps = [&](const std::array<Eigen::VectorXd, 3>& c) {
+            const Eigen::VectorXd u_before = gather(c, middle, 0, 2);
+            const Eigen::VectorXd u_after = gather(c, neighbour, 0, 2);
+            const Eigen::VectorXd p_before = gather(c, middle, 2, 3);
+            const Eigen::VectorXd p_after = gather(c, neighbour, 2, 3);
+            std::array<double, 3> largest{};
+
+            for (std::size_t component = 0; component < 2; ++component)
+                largest[0] = std::max(
+                    largest[0],
+                    (after.velocity_values(component).transpose() * u_after
+                     - before.velocity_values(component).transpose()
+                           * u_before)
+                        .cwiseAbs().maxCoeff());
+
+            largest[1] =
+                (after.velocity_divergences().transpose() * u_after
+                 - before.velocity_divergences().transpose() * u_before)
+                    .cwiseAbs().maxCoeff();
+            largest[2] = (after.pressure_values().transpose() * p_after
+                          - before.pressure_values().transpose() * p_before)
+                             .cwiseAbs().maxCoeff();
+
+            return largest;
+        };
+
+        for (int order = 0; order <= 3; ++order) {
+            INFO("direction " << direction << ", order " << order);
+            before.reinit(middle, points);
+            after.reinit(neighbour, points);
+            before.differentiate(direction, order);
+            after.differentiate(direction, order);
+
+            const std::array<double, 3> of_polynomial = jumps(polynomial);
+            const std::array<double, 3> of_random = jumps(random);
+
+            // Polynomial fields never jump. Random ones jump in the orders of
+            // the degrees of their fields across the face: two and three for
+            // the velocity, two for its divergence and the pressure
+            for (const double jump : of_polynomial)
+                REQUIRE(jump < 1e-13);
+
+            REQUIRE((of_random[0] > 1e-3) == (order >= 2));
+            REQUIRE((of_random[1] > 1e-3) == (order == 2));
+            REQUIRE((of_random[2] > 1e-3) == (order == 2));
         }
     }
 }

@@ -88,9 +88,11 @@ class GhostPenalty:
         of the space of the field, of degree p across the face, these are
         the orders p - r + 1 to p: the order p alone for splines of maximal
         continuity, and every order from one for a C^0 space, such as the
-        velocity of a Taylor-Hood space. It vanishes on any field that is
-        one polynomial across the faces, and extends the field from the
-        physical domain over every function the cells beyond it keep.
+        velocity of a Taylor-Hood space. A velocity mapped by Piola mixes
+        the fields of its components, whose orders it takes together. It
+        vanishes on any field that is one polynomial across the faces, and
+        extends the field from the physical domain over every function the
+        cells beyond it keep.
 
         The penalty may instead act on either kind of face alone, so that
         two penalties of different strengths share the faces, such as a
@@ -128,8 +130,8 @@ class GhostPenalty:
             trace: The trace whose jumps are penalized, such as the field u
                 of `PoissonElement`, or the velocity u or the pressure p of
                 `StokesElement`.
-            patch: The background patch, a planar patch with an affine map,
-                whose elements are the cells.
+            patch: The background patch, a planar patch with an affine map
+                or that of a disk, whose elements are the cells.
             cell_types: The type of each element of the patch, with the
                 first direction running fastest.
             penalty: The penalty, positive, which the size of the cells
@@ -233,10 +235,11 @@ class VolumeGhostPenalty:
         extended into it, scaled by the size h of the cells as h^-2. It
         vanishes on any field that is one polynomial across the faces, and
         needs no derivatives across them, so it holds on patches whose knots
-        repeat or whose map is not affine. Integrated, the polynomials give
-        the scaling with the degree p the face penalty takes: with simple
-        interior knots on equal cells, it is `GhostPenalty` with the penalty
-        2 / ((p!)^2 (2p + 1)) times this one.
+        repeat or whose map is not affine, though a velocity mapped by Piola
+        needs an affine map or that of a disk. Integrated, the polynomials
+        give the scaling with the degree p the face penalty takes: with
+        simple interior knots on equal cells, it is `GhostPenalty` with the
+        penalty 2 / ((p!)^2 (2p + 1)) times this one.
 
         The traces of a fluid scale the penalty as for `GhostPenalty`, and
         it may act on either kind of face alone, or on every interior face,
@@ -361,15 +364,19 @@ class MixedGhostPenalty:
 
         The patch must have an affine map whose linear part is diagonal, so
         that the derivatives along its directions add up to the divergence,
-        and the space must have a field for each component of the velocity
-        and one for the pressure, each with simple interior knots, which its
-        problem rejects when it solves.
+        unless the space maps the velocity by Piola, whose divergence it
+        pairs on any affine map or that of a disk. The space must have a
+        field for each component of the velocity and one for the pressure,
+        each with simple interior knots, which its problem rejects when it
+        solves.
 
         Args:
             element: The Stokes or Navier-Stokes element of the fluid,
                 whose velocity u and pressure p the penalty pairs.
             patch: The background patch, a planar patch with an affine map
-                whose linear part is diagonal, whose elements are the cells.
+                whose linear part is diagonal, or any affine map or that of a
+                disk for a velocity mapped by Piola, whose elements are the
+                cells.
             cell_types: The type of each element of the patch, with the
                 first direction running fastest.
             penalty: The penalty, positive, which the size of the cells

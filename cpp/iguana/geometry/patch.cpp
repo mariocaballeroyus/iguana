@@ -230,6 +230,32 @@ bool unit_box(const HierarchicalGrid<T, d>& grid)
     return unit_box(grid.level(0));
 }
 
+/// @brief Whether a point lies in the parametric domain of a tensor grid
+template<std::floating_point T, std::size_t d>
+bool in_parameter_box(const TensorGrid<T, d>& grid,
+                      const std::array<T, d>& parameters)
+{
+    for (std::size_t direction = 0; direction < d; ++direction) {
+        const KnotVector<T>& knots = grid.knots(direction);
+        const T parameter = parameters[direction];
+
+        if (!(parameter >= knots.domain_start()
+              && parameter <= knots.domain_end()))
+            return false;
+    }
+
+    return true;
+}
+
+/// @brief Whether a point lies in the parametric domain of a hierarchical
+///        grid, that of its coarsest level
+template<std::floating_point T, std::size_t d>
+bool in_parameter_box(const HierarchicalGrid<T, d>& grid,
+                      const std::array<T, d>& parameters)
+{
+    return in_parameter_box(grid.level(0), parameters);
+}
+
 } // namespace
 
 template<typename Basis, std::size_t n>
@@ -528,6 +554,32 @@ void Patch<Basis, n>::invert_points(const PointMatrix<Scalar, n>& points,
     // inverted in place
     parameters = (points.rowwise() - offset_.transpose())
                  * linear_.inverse().transpose();
+}
+
+template<typename Basis, std::size_t n>
+void Patch<Basis, n>::map_points(const PointMatrix<Scalar, dim>& parameters,
+                                 PointMatrix<Scalar, n>& positions) const
+    requires (dim == n)
+{
+    positions.resize(parameters.rows(), n);
+    PointMatrix<Scalar, n> position;
+
+    for (Eigen::Index point = 0; point < parameters.rows(); ++point) {
+        std::array<Scalar, dim> at{};
+
+        for (std::size_t direction = 0; direction < dim; ++direction)
+            at[direction] = parameters(point, direction);
+
+        if (!in_parameter_box(basis_.grid(), at))
+            throw std::invalid_argument("Patch: "
+                                        "the points must lie in the "
+                                        "parameter box");
+
+        const Eigen::MatrixX<Scalar> point_parameters = parameters.row(point);
+        position_on_element(element_holding(basis_.grid(), at),
+                            point_parameters, position);
+        positions.row(point) = position.row(0);
+    }
 }
 
 template<std::floating_point T, std::size_t d, std::size_t n>

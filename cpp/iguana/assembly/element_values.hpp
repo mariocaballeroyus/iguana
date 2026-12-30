@@ -172,16 +172,21 @@ public:
      *        order
      *
      * This is how the shifted boundary method expands the functions of a
-     * surrogate point towards the true boundary. The gradients, tangents,
-     * measures and physical gradients and Hessians stay at the points, where
-     * the surrogate boundary is measured
+     * surrogate point towards the true boundary. On a space whose velocity
+     * Piola maps, the mapped velocity and pressure functions follow, with
+     * the map at the shifted points, where the series gives the fields. The
+     * gradients, tangents, measures, physical gradients and Hessians, and
+     * the gradients and divergences of a mapped velocity stay at the
+     * points, where the surrogate boundary is measured
      *
      * @param shifts Shift of each point in parameter space, with size
      *        (num_points, dim)
      * @param order Highest total order of the derivatives kept
      *
      * @pre reinit() was called, @p shifts has one row per point of it, and
-     *      @p order is non-negative
+     *      @p order is non-negative. On a space whose velocity Piola maps,
+     *      the map is affine or in closed form, so that the patch gives it
+     *      at the shifted points
      */
     void shift(const Eigen::MatrixX<Scalar>& shifts, int order)
         requires std::same_as<Basis, TensorBSpline<Scalar, dim>>
@@ -213,8 +218,8 @@ public:
      * @param center Point the series expands about
      *
      * @pre reinit() was called, @p shifts, @p weights and every set of
-     *      @p coupled have one row per point of it, and @p order is
-     *      non-negative
+     *      @p coupled have one row per point of it, @p order is
+     *      non-negative, and the space does not map its velocity by Piola
      */
     void shift(const Eigen::MatrixX<Scalar>& shifts,
                const Eigen::MatrixX<Scalar>& weights,
@@ -227,16 +232,28 @@ public:
      * @brief Replaces the values of every field by their derivatives of an
      *        order across the knot lines of a direction, in physical space
      *
-     * Across a knot line of multiplicity r of a basis of degree p, the
-     * derivatives of orders p − r + 1 to p jump, as a ghost penalty compares
-     * them. The derivative of order l along the direction is scaled by
-     * |J^-T e_k|^l, the length of the physical gradient of its parameter.
-     * With orthogonal parametric directions, as on a rectangle, it is then
-     * the physical derivative of order l normal to the knot lines. On any
-     * affine map, so is its jump across a knot line where the derivatives
-     * of lower orders are continuous. It vanishes on a field of degree
-     * below l. The gradients, tangents, measures and physical gradients and
-     * Hessians stay those of the last reinit()
+     *     D N_i = |J^-T e_k|^l ∂^l N_i / ∂ξ_k^l
+     *     D Φ_i = J e_a D N_i / det J,   D div Φ_i = D ∂_a N_i / det J
+     *     D ψ_i = D N_i / det J
+     *
+     * @details Across a knot line of multiplicity r of a basis of degree p,
+     *          the derivatives of orders p − r + 1 to p jump, as a ghost
+     *          penalty compares them. The scale |J^-T e_k| is the length of
+     *          the physical gradient of the parameter ξ_k. With orthogonal
+     *          parametric directions, as on a rectangle, D N_i is then the
+     *          physical derivative of order l normal to the knot lines. On
+     *          an affine map, or a smooth one such as that of a disk, so is
+     *          its jump across a knot line where the derivatives of lower
+     *          orders are continuous. It vanishes on a field of degree below
+     *          l. On a space whose velocity Piola maps, the velocity
+     *          functions Φ_i, of a function N_i of the field a, their
+     *          divergences and the pressure functions ψ_i follow, with the
+     *          map at the points. Their jumps vanish wherever the fields are
+     *          one polynomial across the knot line, and those of the
+     *          divergences and the pressure functions are physical where the
+     *          lower derivatives are continuous. The gradients, tangents,
+     *          measures and physical gradients and Hessians stay those of
+     *          the last reinit()
      *
      * @param direction Direction across the knot lines
      * @param order Order l of the derivative
@@ -265,8 +282,8 @@ public:
      *        array per field
      *
      * @pre reinit() was called, @p orders has one entry per field, every
-     *      order is non-negative, and the Jacobian is diagonal at the
-     *      points
+     *      order is non-negative, the Jacobian is diagonal at the points,
+     *      and the space does not map its velocity by Piola
      */
     void differentiate(const std::vector<std::array<int, dim>>& orders)
         requires std::same_as<Basis, TensorBSpline<Scalar, dim>>
@@ -517,9 +534,21 @@ private:
     { return flags_.physical_hessians
              || (piola_ && flags_.physical_gradients); }
 
+    /**
+     * @brief Fills the velocity functions mapped by Piola and the pressure
+     *        functions divided by det J, from the values of the fields and
+     *        the Jacobian of the map given by its tangents
+     *
+     * @param tangents Tangents of the map at the points, one buffer of size
+     *        (num_points, n) per direction
+     */
+    void map_values(const std::array<PointMatrix<Scalar, n>, dim>& tangents)
+        requires (dim == n);
+
     /// @brief Fills the velocity functions mapped by Piola and the pressure
-    ///        functions divided by det J, from the fields and the map at the
-    ///        points
+    ///        functions divided by det J, then the divergences and, when
+    ///        flagged, the gradients of the velocity functions, from the
+    ///        fields and the map at the points
     void map_velocity() requires (dim == n);
 
     /// @brief Patch that maps the points

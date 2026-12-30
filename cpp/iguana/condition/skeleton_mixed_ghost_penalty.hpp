@@ -31,10 +31,12 @@ namespace iguana
  *          the pressure itself would break. Of the derivatives of every order
  *          up to k, it keeps those of order k, the degree of the pressure
  *          across the face, the only ones that jump for splines of maximal
- *          continuity. Rows and columns follow the degrees of freedom of the
- *          cell before the face, then those of the cell after, each ordered
- *          field after field: the components of the velocity, then the
- *          pressure
+ *          continuity. The divergence of a velocity mapped by Piola and
+ *          its pressure, both over det J, keep these jumps physical on any
+ *          map smooth across the knot lines. Rows and columns follow the
+ *          degrees of freedom of the cell before the face, then those of the
+ *          cell after, each ordered field after field: the components of the
+ *          velocity, then the pressure
  *
  * @tparam Basis Basis of the patch, TensorBSpline or TensorNURBS
  * @tparam n Dimension of the physical space of the patch
@@ -70,7 +72,10 @@ public:
      * @param before Values of the cell before the face, each component of
      *        the velocity derived once along its own direction and k times
      *        along the normal of the face, and the pressure k times along
-     *        that normal, in physical space
+     *        that normal, in physical space. A velocity mapped by Piola
+     *        holds its divergence and its pressure derived k times across
+     *        the face instead, as ElementValues::differentiate() derives
+     *        them
      * @param after Values of the cell after the face, derived alike at the
      *        same points
      * @param weights Face weights, one per point

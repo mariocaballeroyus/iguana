@@ -456,7 +456,7 @@ public:
      *         of one row per point and one column per multi-index when it
      *         has them, with further weights of their size alone, if the
      *         patch is not a B-spline one, or if the space maps its velocity
-     *         by Piola
+     *         by Piola and @p projection has shift weights
      *
      * @pre As for the tangent of a condition, and @p projection was computed
      *      from the points of @p quadrature through the patch
@@ -507,8 +507,10 @@ public:
      * its own polynomial, are differentiated across it at the same points,
      * once per order that jumps there: p − r + 1 to p, with p the degree of
      * the field of the penalty across the face and r the multiplicity of
-     * its knot there in the knot vector of that field. The patch maps the
-     * weights of the quadrature, which measure the faces in parameter
+     * its knot there in the knot vector of that field. On a space whose
+     * velocity Piola maps, a penalty on the velocity takes the orders of
+     * every velocity field, which the mapped velocity mixes. The patch maps
+     * the weights of the quadrature, which measure the faces in parameter
      * space, into face weights, and the local tangent of each order couples
      * the degrees of freedom of both cells
      *
@@ -518,11 +520,11 @@ public:
      * @param coefficients Coefficients of the unknowns of the system, one each
      *
      * @throws std::invalid_argument If the faces are not coupled, if the map
-     *         of the patch is not affine, if the patch is not a B-spline one,
-     *         if the space maps its velocity by Piola, if the field of
-     *         @p penalty is not one of the space, if @p coefficients does not
-     *         have one entry per unknown, or if the local matrices of
-     *         @p penalty do not match the degrees of freedom of the space
+     *         of the patch is neither affine nor in closed form, if the patch
+     *         is not a B-spline one, if the field of @p penalty is not one of
+     *         the space, if @p coefficients does not have one entry per
+     *         unknown, or if the local matrices of @p penalty do not match
+     *         the degrees of freedom of the space
      *
      * @pre @p quadrature is built on the grid of the basis, every cell it
      *      holds has its degrees of freedom in the space, and
@@ -557,9 +559,11 @@ public:
      * its own polynomial, are differentiated at the same points: each
      * component of the velocity once along its own direction and k times
      * across the face, the pressure k times across it, with k the degree of
-     * the pressure there. The patch maps the weights of the quadrature into
-     * face weights, and the local tangent couples the degrees of freedom of
-     * both cells
+     * the pressure there. On a space whose velocity Piola maps, every field
+     * is differentiated k times across the face, which gives the mapped
+     * divergence and pressure. The patch maps the weights of the quadrature
+     * into face weights, and the local tangent couples the degrees of
+     * freedom of both cells
      *
      * @param penalty Mixed ghost penalty whose local tangent is added
      * @param quadrature Quadrature over interior faces of the grid of the
@@ -567,12 +571,13 @@ public:
      * @param coefficients Coefficients of the unknowns of the system, one each
      *
      * @throws std::invalid_argument If the faces are not coupled, if the map
-     *         of the patch is not affine with a diagonal linear part, if the
-     *         patch is not a B-spline one, if the space does not have the n
-     *         components of the velocity and the pressure as its fields, if
-     *         it maps its velocity by Piola, if a knot vector of a field
-     *         repeats an interior knot, or if @p coefficients does not have
-     *         one entry per unknown
+     *         of the patch is not affine with a diagonal linear part, or
+     *         neither affine nor in closed form when the space maps its
+     *         velocity by Piola, if the patch is not a B-spline one, if the
+     *         space does not have the n components of the velocity and the
+     *         pressure as its fields, if a knot vector of a field repeats an
+     *         interior knot, or if @p coefficients does not have one entry
+     *         per unknown
      *
      * @pre As for the tangent of a ghost penalty
      */
@@ -615,11 +620,12 @@ public:
      * @param coefficients Coefficients of the unknowns of the system, one each
      *
      * @throws std::invalid_argument If the faces are not coupled, if the
-     *         space maps its velocity by Piola, if the field of @p penalty is
-     *         not one of the space, if a cell of a face holds no points of
-     *         @p cells, if @p coefficients does not have one entry per
-     *         unknown, or if the local matrices of @p penalty do not match
-     *         the degrees of freedom of the space
+     *         space maps its velocity by Piola on a map neither affine nor in
+     *         closed form, if the field of @p penalty is not one of the
+     *         space, if a cell of a face holds no points of @p cells, if
+     *         @p coefficients does not have one entry per unknown, or if the
+     *         local matrices of @p penalty do not match the degrees of
+     *         freedom of the space
      *
      * @pre @p faces and @p cells are built on the grid of the basis, every
      *      cell of a face has its degrees of freedom in the space, and
@@ -757,7 +763,7 @@ public:
      *         weights of one row per point and one column per multi-index
      *         when it has them, with further weights of their size alone,
      *         if the patch is not a B-spline one, or if the space maps its
-     *         velocity by Piola
+     *         velocity by Piola and @p projection has shift weights
      *
      * @pre As for the tangent of a skeleton condition, and @p projection was
      *      computed from the points of @p quadrature through the patch
@@ -868,8 +874,9 @@ public:
      * @throws std::invalid_argument If the faces are not coupled, if
      *         @p condition was not given at construction, if the projection
      *         of @p condition does not have one distance vector per point of
-     *         its quadrature, if the space maps its velocity by Piola, or if
-     *         @p cell_weights does not have one value per element of the grid
+     *         its quadrature, or shift weights when the space maps its
+     *         velocity by Piola, or if @p cell_weights does not have one
+     *         value per element of the grid
      *
      * @pre The quadrature of @p condition is built on the grid of the basis,
      *      and every cell of a face across which the weights jump has its
