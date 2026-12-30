@@ -102,9 +102,9 @@ struct BoundaryProjection
  * @return The closest point to each, with its face, parameter, normal and
  *         distance vector, and the point in physical space
  *
- * @throws std::invalid_argument If the map of the patch is not affine, if
- *         the boundary has no face, or if the knot vector of a face is not
- *         clamped
+ * @throws std::invalid_argument If the map of the patch is neither affine
+ *         nor that of a disk, if the boundary has no face, or if the knot
+ *         vector of a face is not clamped
  */
 template<typename Basis> requires (Basis::dimension == 2)
 BoundaryProjection<typename Basis::Scalar> project_closest_points(
