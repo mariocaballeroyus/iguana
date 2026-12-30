@@ -232,16 +232,28 @@ public:
      * @brief Replaces the values of every field by their derivatives of an
      *        order across the knot lines of a direction, in physical space
      *
-     * Across a knot line of multiplicity r of a basis of degree p, the
-     * derivatives of orders p − r + 1 to p jump, as a ghost penalty compares
-     * them. The derivative of order l along the direction is scaled by
-     * |J^-T e_k|^l, the length of the physical gradient of its parameter.
-     * With orthogonal parametric directions, as on a rectangle, it is then
-     * the physical derivative of order l normal to the knot lines. On any
-     * affine map, so is its jump across a knot line where the derivatives
-     * of lower orders are continuous. It vanishes on a field of degree
-     * below l. The gradients, tangents, measures and physical gradients and
-     * Hessians stay those of the last reinit()
+     *     D N_i = |J^-T e_k|^l ∂^l N_i / ∂ξ_k^l
+     *     D Φ_i = J e_a D N_i / det J,   D div Φ_i = D ∂_a N_i / det J
+     *     D ψ_i = D N_i / det J
+     *
+     * @details Across a knot line of multiplicity r of a basis of degree p,
+     *          the derivatives of orders p − r + 1 to p jump, as a ghost
+     *          penalty compares them. The scale |J^-T e_k| is the length of
+     *          the physical gradient of the parameter ξ_k. With orthogonal
+     *          parametric directions, as on a rectangle, D N_i is then the
+     *          physical derivative of order l normal to the knot lines. On
+     *          an affine map, or a smooth one such as that of a disk, so is
+     *          its jump across a knot line where the derivatives of lower
+     *          orders are continuous. It vanishes on a field of degree below
+     *          l. On a space whose velocity Piola maps, the velocity
+     *          functions Φ_i, of a function N_i of the field a, their
+     *          divergences and the pressure functions ψ_i follow, with the
+     *          map at the points. Their jumps vanish wherever the fields are
+     *          one polynomial across the knot line, and those of the
+     *          divergences and the pressure functions are physical where the
+     *          lower derivatives are continuous. The gradients, tangents,
+     *          measures and physical gradients and Hessians stay those of
+     *          the last reinit()
      *
      * @param direction Direction across the knot lines
      * @param order Order l of the derivative
@@ -270,8 +282,8 @@ public:
      *        array per field
      *
      * @pre reinit() was called, @p orders has one entry per field, every
-     *      order is non-negative, and the Jacobian is diagonal at the
-     *      points
+     *      order is non-negative, the Jacobian is diagonal at the points,
+     *      and the space does not map its velocity by Piola
      */
     void differentiate(const std::vector<std::array<int, dim>>& orders)
         requires std::same_as<Basis, TensorBSpline<Scalar, dim>>

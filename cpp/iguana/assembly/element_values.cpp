@@ -18,6 +18,24 @@
 namespace iguana
 {
 
+namespace
+{
+
+/// @brief Jacobian of a map at a point, its tangents as columns
+template<typename Tangents, std::size_t n>
+Eigen::Matrix<typename Tangents::Scalar, n, n> jacobian_at(
+    const std::array<Tangents, n>& tangents, Eigen::Index point)
+{
+    Eigen::Matrix<typename Tangents::Scalar, n, n> jacobian;
+
+    for (std::size_t direction = 0; direction < n; ++direction)
+        jacobian.col(direction) = tangents[direction].row(point).transpose();
+
+    return jacobian;
+}
+
+} // namespace
+
 template<typename Basis, std::size_t n>
 ElementValues<Basis, n>::ElementValues(const Patch<Basis, n>& patch,
                                        ValueFlags flags)
@@ -245,6 +263,39 @@ void ElementValues<Basis, n>::differentiate(std::size_t direction,
                                      field.values);
         field.values *= scales.asDiagonal();
     }
+
+    // The mapped velocity and pressure follow the derivatives, and the
+    // divergence takes one more derivative of each velocity field along its
+    // own direction
+    if constexpr (dim == n) {
+        if (piola_) {
+            map_values(tangents_);
+
+            const Eigen::Index num_points = points_.rows();
+            Eigen::ArrayX<Scalar> factors(num_points);
+
+            for (Eigen::Index point = 0; point < num_points; ++point)
+                factors(point) =
+                    scales(point) / jacobian_at(tangents_, point).determinant();
+
+            velocity_divergences_.resize(velocity_values_[0].rows(),
+                                         num_points);
+            Eigen::MatrixX<Scalar> derivatives;
+            Eigen::Index row = 0;
+
+            for (std::size_t a = 0; a < n; ++a) {
+                std::array<int, dim> divergence_orders = orders;
+                ++divergence_orders[a];
+                fields_[a].basis.deriv_on_element(element_, points_,
+                                                  divergence_orders,
+                                                  derivatives);
+
+                velocity_divergences_.middleRows(row, derivatives.rows()) =
+                    derivatives * factors.matrix().asDiagonal();
+                row += derivatives.rows();
+            }
+        }
+    }
 }
 
 template<typename Basis, std::size_t n>
@@ -305,12 +356,8 @@ void ElementValues<Basis, n>::map_values(
     pressure_values_.resize(fields_[n].values.rows(), num_points);
 
     for (Eigen::Index point = 0; point < num_points; ++point) {
-        Eigen::Matrix<Scalar, n, n> jacobian;
-
-        for (std::size_t direction = 0; direction < n; ++direction)
-            jacobian.col(direction) =
-                tangents[direction].row(point).transpose();
-
+        const Eigen::Matrix<Scalar, n, n> jacobian =
+            jacobian_at(tangents, point);
         const Scalar determinant = jacobian.determinant();
         const Eigen::Matrix<Scalar, n, n> piola = jacobian / determinant;
 
@@ -353,12 +400,8 @@ void ElementValues<Basis, n>::map_velocity() requires (dim == n)
     velocity_divergences_.resize(num_velocity, num_points);
 
     for (Eigen::Index point = 0; point < num_points; ++point) {
-        Eigen::Matrix<Scalar, n, n> jacobian;
-
-        for (std::size_t direction = 0; direction < n; ++direction)
-            jacobian.col(direction) =
-                tangents_[direction].row(point).transpose();
-
+        const Eigen::Matrix<Scalar, n, n> jacobian =
+            jacobian_at(tangents_, point);
         const Scalar determinant = jacobian.determinant();
         const Eigen::Matrix<Scalar, n, n> inverse = jacobian.inverse();
         const Eigen::Matrix<Scalar, n, n> piola = jacobian / determinant;
