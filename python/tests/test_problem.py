@@ -958,7 +958,7 @@ def test_invalid_navier_stokes():
 
 def test_piola_spaces_take_the_galerkin_fluid_alone():
     """A velocity mapped by Piola is assembled by the Galerkin Stokes and
-    Navier-Stokes elements alone, and refuses ghost penalties and
+    Navier-Stokes elements alone, and refuses mixed ghost penalties and
     conditions shifted with the equation until they map it too."""
     patch = rectangle()
     space = MixedFunctionSpace.divergence_conforming(patch, piola=True)
@@ -978,13 +978,11 @@ def test_piola_spaces_take_the_galerkin_fluid_alone():
 
     fluid = StokesElement(1.)
     cell_types, fractions = classify_cells(patch, square())
-    ghost = GhostPenalty(fluid.u, patch, cell_types, .1)
     shifted = SkeletonNitscheCondition(fluid.u, patch, cell_types, square(),
                                        lambda x: np.zeros((len(x), 2)), 40.,
                                        source=lambda x: np.zeros((len(x), 2)))
 
-    for terms in ({'stabilizations': [ghost]},
-                  {'stabilizations': [MixedGhostPenalty(fluid, patch,
+    for terms in ({'stabilizations': [MixedGhostPenalty(fluid, patch,
                                                         cell_types, .1)]},
                   {'conditions': [shifted]}):
         with pytest.raises(ValueError, match='component-wise'):

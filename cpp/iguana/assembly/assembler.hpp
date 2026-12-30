@@ -507,8 +507,10 @@ public:
      * its own polynomial, are differentiated across it at the same points,
      * once per order that jumps there: p − r + 1 to p, with p the degree of
      * the field of the penalty across the face and r the multiplicity of
-     * its knot there in the knot vector of that field. The patch maps the
-     * weights of the quadrature, which measure the faces in parameter
+     * its knot there in the knot vector of that field. On a space whose
+     * velocity Piola maps, a penalty on the velocity takes the orders of
+     * every velocity field, which the mapped velocity mixes. The patch maps
+     * the weights of the quadrature, which measure the faces in parameter
      * space, into face weights, and the local tangent of each order couples
      * the degrees of freedom of both cells
      *
@@ -518,11 +520,11 @@ public:
      * @param coefficients Coefficients of the unknowns of the system, one each
      *
      * @throws std::invalid_argument If the faces are not coupled, if the map
-     *         of the patch is not affine, if the patch is not a B-spline one,
-     *         if the space maps its velocity by Piola, if the field of
-     *         @p penalty is not one of the space, if @p coefficients does not
-     *         have one entry per unknown, or if the local matrices of
-     *         @p penalty do not match the degrees of freedom of the space
+     *         of the patch is neither affine nor in closed form, if the patch
+     *         is not a B-spline one, if the field of @p penalty is not one of
+     *         the space, if @p coefficients does not have one entry per
+     *         unknown, or if the local matrices of @p penalty do not match
+     *         the degrees of freedom of the space
      *
      * @pre @p quadrature is built on the grid of the basis, every cell it
      *      holds has its degrees of freedom in the space, and
@@ -615,11 +617,12 @@ public:
      * @param coefficients Coefficients of the unknowns of the system, one each
      *
      * @throws std::invalid_argument If the faces are not coupled, if the
-     *         space maps its velocity by Piola, if the field of @p penalty is
-     *         not one of the space, if a cell of a face holds no points of
-     *         @p cells, if @p coefficients does not have one entry per
-     *         unknown, or if the local matrices of @p penalty do not match
-     *         the degrees of freedom of the space
+     *         space maps its velocity by Piola on a map neither affine nor in
+     *         closed form, if the field of @p penalty is not one of the
+     *         space, if a cell of a face holds no points of @p cells, if
+     *         @p coefficients does not have one entry per unknown, or if the
+     *         local matrices of @p penalty do not match the degrees of
+     *         freedom of the space
      *
      * @pre @p faces and @p cells are built on the grid of the basis, every
      *      cell of a face has its degrees of freedom in the space, and

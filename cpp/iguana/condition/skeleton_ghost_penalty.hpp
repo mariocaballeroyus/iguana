@@ -24,15 +24,17 @@ namespace iguana
  *          jumps across a face: with p the degree of its field across it
  *          and r the multiplicity of the knot of the face in the knot
  *          vector of that field, the orders p − r + 1 to p, the order p
- *          alone for splines of maximal continuity. They vanish on a field
- *          that is one polynomial across the faces, so the penalty is
- *          consistent. Its sign is that of the block of its field in the
- *          system, which it keeps definite: positive for the field of
- *          PoissonElement or the velocity of StokesElement, negative for the
- *          pressure of StokesStabilizedElement, whose block is negative in
- *          the symmetric form. Rows and columns follow the degrees of
- *          freedom of the cell before the face, then those of the cell
- *          after, each ordered as for Element
+ *          alone for splines of maximal continuity, and those of every
+ *          velocity field for a velocity mapped by Piola, which mixes them.
+ *          The jumps vanish on a field that is one polynomial across the
+ *          faces, so the penalty is consistent. Its sign is that of the
+ *          block of its field in the system, which it keeps definite:
+ *          positive for the field of PoissonElement or the velocity of
+ *          StokesElement, negative for the pressure of
+ *          StokesStabilizedElement, whose block is negative in the
+ *          symmetric form. Rows and columns follow the degrees of freedom
+ *          of the cell before the face, then those of the cell after, each
+ *          ordered as for Element
  *
  * @tparam Basis Basis of the patch, TensorBSpline or TensorNURBS
  * @tparam n Dimension of the physical space of the patch
@@ -74,8 +76,9 @@ public:
      *         scaling is negative
      *
      * @pre @p trace reads the values of its field alone, as the field of
-     *      PoissonElement does, so that it differentiates with them, and it
-     *      outlives the penalty, which keeps a reference to it
+     *      PoissonElement does, or the velocity or the pressure mapped by
+     *      Piola, so that it differentiates with them, and it outlives the
+     *      penalty, which keeps a reference to it
      */
     SkeletonGhostPenalty(const Trace<Basis, n>& trace, Scalar penalty,
                          int scaling = 0, bool normalized = false);

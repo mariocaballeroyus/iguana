@@ -933,13 +933,15 @@ void visit_jump_faces(
 
 /**
  * @brief Visits the faces of a skeleton quadrature once per order of the
- *        derivatives of a basis that jump across each, with the values of
- *        each cell at their points differentiated across the face to that
- *        order, and the face weights
+ *        derivatives of some bases that jump across each, with the values
+ *        of each cell at their points differentiated across the face to
+ *        that order, and the face weights
  *
- * Across a knot of multiplicity r of the basis, of degree p there, the
- * orders are p − r + 1 to p, the values too past r = p
+ * Across a knot of multiplicity r of a basis of degree p there, the orders
+ * p − r + 1 to p jump, the values too past r = p. The face is visited for
+ * those of every basis
  *
+ * @param bases Bases whose degrees and knots give the orders
  * @param visit Called with the cells before and after the face, the values
  *        of each, the weights and the order
  */
@@ -949,7 +951,8 @@ void visit_ghost_faces(
     ValueFlags flags,
     const QuadratureSkeleton<typename Basis::Scalar, Basis::dimension>&
         quadrature,
-    const Basis& basis, Visit&& visit)
+    const std::vector<std::reference_wrapper<const Basis>>& bases,
+    Visit&& visit)
 {
     using Scalar = typename Basis::Scalar;
 
@@ -967,12 +970,19 @@ void visit_ghost_faces(
         const int cell_after = quadrature.cells()(face, 1);
         const std::size_t direction =
             static_cast<std::size_t>(quadrature.directions()(face));
-        const int degree = basis.degrees()[direction];
 
-        // The knot of the face, at which the cell after it starts
-        const int multiplicity =
-            start_multiplicity(basis.grid(), cell_after, direction);
-        const int lowest = std::max(degree - multiplicity + 1, 0);
+        // The orders of every basis across the knot of the face, at which
+        // the cell after it starts
+        int lowest = std::numeric_limits<int>::max();
+        int highest = 0;
+
+        for (const Basis& basis : bases) {
+            const int degree = basis.degrees()[direction];
+            const int multiplicity =
+                start_multiplicity(basis.grid(), cell_after, direction);
+            lowest = std::min(lowest, std::max(degree - multiplicity + 1, 0));
+            highest = std::max(highest, degree);
+        }
 
         points = quadrature.points().middleRows(first, count);
         before.reinit(cell_before, points);
@@ -988,7 +998,7 @@ void visit_ghost_faces(
 
         // The values of each cell, with its own polynomial, differentiated
         // across the face at the same points
-        for (int order = lowest; order <= degree; ++order) {
+        for (int order = lowest; order <= highest; ++order) {
             differentiate_values(before, direction, order);
             differentiate_values(after, direction, order);
             visit(cell_before, cell_after, before, after, weights, order);
@@ -1203,36 +1213,34 @@ private:
 };
 
 /**
- * @brief Basis of the field a ghost penalty extends, checked to suit it
+ * @brief Bases of the fields a ghost penalty extends, checked to suit it:
+ *        that of its field, or every velocity field for the velocity of a
+ *        space whose velocity Piola maps, which mixes them
  *
  * @throws std::invalid_argument If the faces are not coupled, if the map of
- *         the patch is not affine, if the space maps its velocity by Piola,
- *         or if the field of the penalty is not one of the space
+ *         the patch is neither affine nor in closed form, or if the field of
+ *         the penalty is not one of the space
  */
 template<typename Basis, std::size_t n>
-const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
-                         const MixedFunctionSpace<Basis>& space,
-                         const SkeletonGhostPenalty<Basis, n>& penalty)
+std::vector<std::reference_wrapper<const Basis>> ghost_bases(
+    bool couple_faces, const Patch<Basis, n>& patch,
+    const MixedFunctionSpace<Basis>& space,
+    const SkeletonGhostPenalty<Basis, n>& penalty)
 {
     // Without the faces coupled, the pattern would grow with each new face
     if (!couple_faces)
         throw std::invalid_argument("Assembler: "
                                     "a ghost penalty needs the faces coupled");
 
-    // The jumps of a velocity mapped by Piola involve the map across faces
-    if (space.piola())
+    // Only where the map is smooth across the knot lines, as an affine one
+    // or one in closed form, do the jumps of the derivatives across them
+    // give those of the physical normal derivatives
+    if (!patch.is_affine() && patch.has_control_points())
         throw std::invalid_argument("Assembler: "
-                                    "a ghost penalty needs a velocity mapped "
-                                    "component-wise");
+                                    "a ghost penalty needs an affine patch "
+                                    "or a map in closed form");
 
-    // Only on an affine map do the jumps of the derivatives across the knot
-    // lines give those of the physical normal derivatives
-    if (!patch.is_affine())
-        throw std::invalid_argument("Assembler: "
-                                    "a ghost penalty needs an affine patch");
-
-    // The penalty extends one field, whose basis gives the degrees and the
-    // multiplicities of the knots
+    // The bases give the degrees and the multiplicities of the knots
     const std::size_t field = penalty.field(space.num_fields());
 
     if (field >= space.num_fields())
@@ -1240,18 +1248,28 @@ const Basis& ghost_basis(bool couple_faces, const Patch<Basis, n>& patch,
                                     "a ghost penalty must act on a field of "
                                     "the space");
 
-    return space.field(field).basis();
+    std::vector<std::reference_wrapper<const Basis>> bases;
+
+    if (space.piola() && field < n) {
+        for (std::size_t component = 0; component < n; ++component)
+            bases.emplace_back(space.field(component).basis());
+    }
+    else {
+        bases.emplace_back(space.field(field).basis());
+    }
+
+    return bases;
 }
 
 /**
  * @brief Checks that a volume ghost penalty suits the assembly
  *
  * @throws std::invalid_argument If the faces are not coupled, if the space
- *         maps its velocity by Piola, or if the field of the penalty is not
- *         one of the space
+ *         maps its velocity by Piola on a map neither affine nor in closed
+ *         form, or if the field of the penalty is not one of the space
  */
 template<typename Basis, std::size_t n>
-void check_volume_ghost(bool couple_faces,
+void check_volume_ghost(bool couple_faces, const Patch<Basis, n>& patch,
                         const MixedFunctionSpace<Basis>& space,
                         const VolumeGhostPenalty<Basis, n>& penalty)
 {
@@ -1260,10 +1278,13 @@ void check_volume_ghost(bool couple_faces,
         throw std::invalid_argument("Assembler: "
                                     "a ghost penalty needs the faces coupled");
 
-    if (space.piola())
+    // A velocity mapped by Piola extends a cell into the other with the map
+    // there, which the polynomial of the cell gives only on an affine map
+    if (space.piola() && !patch.is_affine() && patch.has_control_points())
         throw std::invalid_argument("Assembler: "
-                                    "a ghost penalty needs a velocity mapped "
-                                    "component-wise");
+                                    "a ghost penalty on a velocity mapped by "
+                                    "Piola needs an affine patch or a map in "
+                                    "closed form");
 
     if (penalty.field(space.num_fields()) >= space.num_fields())
         throw std::invalid_argument("Assembler: "
@@ -1700,7 +1721,8 @@ void Assembler<Basis, n>::assemble_tangent(
     const QuadratureSkeleton<Scalar, dim>& quadrature, Vec coefficients)
     requires (dim == 2)
 {
-    const Basis& basis = ghost_basis(couple_faces_, patch_, space_, penalty);
+    const std::vector<std::reference_wrapper<const Basis>> bases =
+        ghost_bases(couple_faces_, patch_, space_, penalty);
     check_coefficients(coefficients);
 
     const Entries entries(coefficients);
@@ -1711,7 +1733,7 @@ void Assembler<Basis, n>::assemble_tangent(
     std::vector<int> positions;
 
     visit_ghost_faces(
-        patch_, space_, penalty.flags(), quadrature, basis,
+        patch_, space_, penalty.flags(), quadrature, bases,
         [&](int cell_before, int cell_after, const auto& before,
             const auto& after, const auto& weights, int order) {
             face_dofs(cell_before, cell_after, dofs, positions);
@@ -1732,7 +1754,8 @@ void Assembler<Basis, n>::assemble_residual(
     const QuadratureSkeleton<Scalar, dim>& quadrature, Vec coefficients)
     requires (dim == 2)
 {
-    const Basis& basis = ghost_basis(couple_faces_, patch_, space_, penalty);
+    const std::vector<std::reference_wrapper<const Basis>> bases =
+        ghost_bases(couple_faces_, patch_, space_, penalty);
     check_coefficients(coefficients);
 
     // The residual is the tangent times the coefficients, so it vanishes at
@@ -1748,7 +1771,7 @@ void Assembler<Basis, n>::assemble_residual(
     std::vector<int> positions;
 
     visit_ghost_faces(
-        patch_, space_, penalty.flags(), quadrature, basis,
+        patch_, space_, penalty.flags(), quadrature, bases,
         [&](int cell_before, int cell_after, const auto& before,
             const auto& after, const auto& weights, int order) {
             face_dofs(cell_before, cell_after, dofs, positions);
@@ -1839,7 +1862,7 @@ void Assembler<Basis, n>::assemble_tangent(
     const QuadratureDomain<Scalar, dim>& cells, Vec coefficients)
     requires (dim == 2)
 {
-    check_volume_ghost(couple_faces_, space_, penalty);
+    check_volume_ghost(couple_faces_, patch_, space_, penalty);
     check_coefficients(coefficients);
 
     const Entries entries(coefficients);
@@ -1875,7 +1898,7 @@ void Assembler<Basis, n>::assemble_residual(
     const QuadratureDomain<Scalar, dim>& cells, Vec coefficients)
     requires (dim == 2)
 {
-    check_volume_ghost(couple_faces_, space_, penalty);
+    check_volume_ghost(couple_faces_, patch_, space_, penalty);
     check_coefficients(coefficients);
 
     // The residual is the tangent times the coefficients, so it vanishes at
