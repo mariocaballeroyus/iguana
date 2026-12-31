@@ -49,7 +49,11 @@ public:
      *
      * The rule maps from [-1, 1] onto the interval of the face parameter of
      * each piece, and the face carries its points into the parameter space
-     * of the grid, scaling each weight by its length element there
+     * of the grid, scaling each weight by its length element there. On the
+     * map of a disk, each point of the face is pulled back through the
+     * inverse of the map, and its tangent through the inverse of the
+     * Jacobian there, so that the Nanson formula gives back the length and
+     * the normal of the face in physical space
      *
      * @param boundary Boundary divided over the elements of a grid
      * @param rule Rule placed on every piece

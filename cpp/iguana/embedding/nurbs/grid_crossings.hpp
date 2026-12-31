@@ -13,6 +13,7 @@
 #include <Eigen/Core>
 
 #include "iguana/basis/tensor_nurbs.hpp"
+#include "iguana/geometry/mapping_disk.hpp"
 #include "iguana/geometry/patch.hpp"
 
 namespace iguana
@@ -64,6 +65,47 @@ std::vector<CurvePiece<T>> divide_curve(
     const Patch<TensorNURBS<T, 1>, 2>& curve, int element,
     const Eigen::MatrixX<T>& extraction,
     const std::array<std::vector<T>, 2>& lines, int sign, T tolerance);
+
+/**
+ * @brief Pieces into which the knot lines of the map of a disk divide an
+ *        element of a NURBS curve in its plane, in increasing parameter
+ *
+ *     (2 − a²) (x − c_x)² + a² (y − c_y)² = R² a² (2 − a²)
+ *
+ * @details The line X₁ = a of the parameter square, X = 2ξ − 1, maps onto
+ *          the half of this ellipse where x − c_x has the sign of a, the
+ *          line X₂ = a alike with the axes swapped, and the middle lines,
+ *          a = 0, onto the diameters x = c_x and y = c_y. Times the squared
+ *          weight, the ellipse is a polynomial of degree 2p in the
+ *          parameter of the element, whose sign changes on that half are
+ *          the crossings. They merge as for a grid of straight lines, and
+ *          each piece goes to the cell holding the mean of the parameters
+ *          of 2p + 1 points inside it, pulled back through the inverse of
+ *          the map, which lies strictly inside the cell even where the
+ *          piece touches a line. Parts outside the disk, whose crossings
+ *          the ellipses also hold, are left out, and so is an element whose
+ *          control points coincide
+ *
+ * @param curve NURBS curve in the plane of the disk
+ * @param element Element of the curve
+ * @param extraction Bezier extraction operator of the element, as given
+ *        by extraction_operators()
+ * @param disk Map of the unit parameter square onto the disk
+ * @param lines Coordinates of the knot lines along each direction of the
+ *        parameter square, in increasing order, cell i spanning
+ *        [lines[i], lines[i + 1]]
+ * @param tolerance Width, relative to the element, below which crossings
+ *        merge
+ * @return Pieces in increasing parameter
+ *
+ * @pre The weights are positive, each direction has at least two lines in
+ *      [0, 1], and no element runs along the image of a knot line
+ */
+template<std::floating_point T>
+std::vector<CurvePiece<T>> divide_curve(
+    const Patch<TensorNURBS<T, 1>, 2>& curve, int element,
+    const Eigen::MatrixX<T>& extraction, const MappingDisk<T>& disk,
+    const std::array<std::vector<T>, 2>& lines, T tolerance);
 
 } // namespace iguana
 

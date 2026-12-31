@@ -6,6 +6,7 @@
 #include "volume_fractions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "iguana/embedding/embedded_boundary.hpp"
+#include "iguana/geometry/mapping_disk.hpp"
 #include "iguana/grid/knot_vector.hpp"
 #include "iguana/quadrature/gauss_legendre/gauss_legendre.hpp"
 #include "iguana/quadrature/quadrature_boundary.hpp"
@@ -56,6 +58,142 @@ Patch<TensorBSpline<T, 2>, 2> finest_patch(
     return {basis, std::move(coefficients)};
 }
 
+/// @brief Measure det J of the map of a disk at points of its parameter
+///        square, one per row
+template<std::floating_point T>
+Eigen::VectorX<T> disk_measures(const MappingDisk<T>& disk,
+                                const Eigen::MatrixX<T>& points)
+{
+    std::array<PointMatrix<T, 2>, 2> tangents;
+    disk.tangents(points, tangents);
+
+    return tangents[0].col(0).cwiseProduct(tangents[1].col(1))
+           - tangents[0].col(1).cwiseProduct(tangents[1].col(0));
+}
+
+/**
+ * @brief Volume fraction of each cell of the parameter square of the map
+ *        of a disk, the part of its physical area inside the domain, from
+ *        the points of a quadrature of the boundary pulled back into the
+ *        square
+ *
+ *     α_C = (Σ_q G_C(ξ_q, η_q) n_ξ,q w_q + s |C|) / |C|
+ *     G_C(ξ, η) = ∫_{ξ0}^{clamp(ξ, ξ0, ξ1)} det J(σ, η) dσ
+ *
+ * @details For a cell C = [ξ0, ξ1] x [η0, η1], the field (G_C, 0) has the
+ *          measure of the map on C as its divergence over the row of C,
+ *          so the divergence theorem gives the physical area of C inside
+ *          the domain from the points of the row at or right of C, the
+ *          area |C| of the cell in place of its height for an unbounded
+ *          domain, s = 1. The integrals of det J take 8-point Gauss rules
+ *          along the row and over the cell. With det J constant it is the
+ *          fraction an affine map gives
+ */
+template<std::floating_point T>
+Eigen::VectorX<T> disk_fractions(const MappingDisk<T>& disk,
+                                 const KnotVector<T>& along_x,
+                                 const KnotVector<T>& along_y,
+                                 const QuadratureBoundary<T, 2>& quadrature)
+{
+    const int columns = along_x.num_elements();
+    const int num_elements = columns * along_y.num_elements();
+    const GaussLegendre<T, 1> rule(8);
+
+    // ∫ det J(σ, η) dσ over [start, end] along the row, at the height η
+    const auto along_row = [&disk, &rule](T start, T end, T height) {
+        Eigen::MatrixX<T> points(rule.num_points(), 2);
+        points.col(0) = start
+                        + (end - start) * (rule.points().col(0).array() + 1)
+                              / 2;
+        points.col(1).setConstant(height);
+
+        return (end - start) / 2
+               * rule.weights().dot(disk_measures(disk, points));
+    };
+
+    // Points of the boundary in each row, with their cells and the flux
+    // n_ξ w of each, and the area the boundary encloses in the square
+    struct Point
+    {
+        int column;
+        T xi;
+        T eta;
+        T flux;
+    };
+
+    std::vector<std::vector<Point>> rows(
+        static_cast<std::size_t>(along_y.num_elements()));
+    std::vector<bool> held(static_cast<std::size_t>(num_elements), false);
+    T area = 0;
+
+    for (int entry = 0; entry < quadrature.num_elements(); ++entry) {
+        const int cell = quadrature.elements()(entry);
+        held[static_cast<std::size_t>(cell)] = true;
+
+        for (int point = quadrature.offsets()(entry);
+             point < quadrature.offsets()(entry + 1); ++point) {
+            const T xi = quadrature.points()(point, 0);
+            const T flux =
+                quadrature.weights()(point) * quadrature.normals()(point, 0);
+
+            rows[static_cast<std::size_t>(cell / columns)].push_back(
+                {cell % columns, xi, quadrature.points()(point, 1), flux});
+            area += xi * flux;
+        }
+    }
+
+    const T tolerance = EmbeddedBoundary<T, 2>::tolerance;
+    const int open = area < 0 ? 1 : 0;
+    Eigen::VectorX<T> fractions(num_elements);
+
+    for (int row = 0; row < along_y.num_elements(); ++row) {
+        const T bottom = along_y.element_start(row);
+        const T top = along_y.element_end(row);
+
+        for (int column = 0; column < columns; ++column) {
+            const int cell = column + columns * row;
+            const T start = along_x.element_start(column);
+            const T end = along_x.element_end(column);
+
+            // The physical area of the cell, from its rows of points
+            T measure = 0;
+
+            for (int point = 0; point < rule.num_points(); ++point) {
+                const T height =
+                    bottom + (top - bottom) * (rule.points()(point, 0) + 1)
+                                 / 2;
+                measure += (top - bottom) / 2 * rule.weights()(point)
+                           * along_row(start, end, height);
+            }
+
+            // The flux of (G_C, 0) through the boundary in the row
+            T inside = open * measure;
+
+            for (const Point& point :
+                 rows[static_cast<std::size_t>(row)]) {
+                if (point.column == column)
+                    inside += along_row(start, point.xi, point.eta)
+                              * point.flux;
+                else if (point.column > column)
+                    inside += along_row(start, end, point.eta) * point.flux;
+            }
+
+            T fraction = std::clamp(inside / measure, T{0}, T{1});
+
+            if (!held[static_cast<std::size_t>(cell)])
+                fraction = std::round(fraction);
+            else if (fraction < tolerance)
+                fraction = 0;
+            else if (fraction > 1 - tolerance)
+                fraction = 1;
+
+            fractions(cell) = fraction;
+        }
+    }
+
+    return fractions;
+}
+
 } // namespace
 
 template<typename Basis>
@@ -72,6 +210,12 @@ Eigen::VectorX<typename Basis::Scalar> volume_fractions(
 
     const KnotVector<T>& along_x = patch.basis().grid().knots(0);
     const KnotVector<T>& along_y = patch.basis().grid().knots(1);
+
+    // On the map of a disk the fractions weigh its measure, which an affine
+    // map keeps constant
+    if (embedded.disk())
+        return disk_fractions(*embedded.disk(), along_x, along_y,
+                              quadrature);
     const int columns = along_x.num_elements();
     const int num_elements = columns * along_y.num_elements();
 

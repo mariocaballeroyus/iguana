@@ -55,11 +55,15 @@ def classify_cells(patch: PlanarPatch,
     into the curve they close make an obstacle, whose domain is the region
     around it. On a refined patch, the fractions are first those of the
     cells of the finest level of its grid, and each active element takes
-    their mean over the cells it covers.
+    their mean over the cells it covers. On the map of a disk, the faces
+    are divided where they cross the images of the knot lines, halves of
+    ellipses, and the fractions are those of the physical areas, weighted
+    by the measure of the map.
 
     Args:
         patch: The background patch, a planar patch whose map is affine,
-            such as a rectangle from `create_rectangle`.
+            such as a rectangle from `create_rectangle`, or that of a disk
+            from `create_disk`.
         boundary: The boundary of the domain, made of curves in the plane,
             closed and inside the patch.
 
@@ -69,8 +73,8 @@ def classify_cells(patch: PlanarPatch,
     Raises:
         TypeError: If the patch is not a planar patch, or if the boundary
             is not made of curves in the plane.
-        ValueError: If the map of the patch is not affine, or if the knot
-            vector of a face is not clamped.
+        ValueError: If the map of the patch is neither affine nor that of
+            a disk, or if the knot vector of a face is not clamped.
     """
     if not isinstance(patch, PlanarPatch):
         raise TypeError('the patch must be a planar patch')

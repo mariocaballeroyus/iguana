@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -115,6 +116,41 @@ Boundary<double, 2> polygon(const std::vector<Eigen::RowVector2d>& corners)
     }
 
     return {faces, signs};
+}
+
+/// @brief Map of the disk of radius 1.5 about (0.3, -0.2) on nine by nine
+///        quadratic elements of the unit square
+iguana::Patch<TensorBSpline<double, 2>, 2> disk()
+{
+    std::vector<double> knots{0., 0., 0.};
+
+    for (int element = 1; element < 9; ++element)
+        knots.push_back(element / 9.);
+
+    knots.insert(knots.end(), {1., 1., 1.});
+
+    const BSpline<double> along(2, knots);
+
+    return {TensorBSpline<double, 2>({along, along}),
+            iguana::MappingDisk<double>({.3, -.2}, 1.5)};
+}
+
+/// @brief Corners of the square of side 0.9 turned by 0.3 about
+///        (0.45, -0.1) inside the disk, counterclockwise from the lowest
+std::array<Eigen::RowVector2d, 4> turned_corners()
+{
+    const Eigen::Rotation2Dd turn(.3);
+    const std::array<Eigen::Vector2d, 4> unit{
+        Eigen::Vector2d(-1., -1.), Eigen::Vector2d(1., -1.),
+        Eigen::Vector2d(1., 1.), Eigen::Vector2d(-1., 1.)};
+    std::array<Eigen::RowVector2d, 4> corners;
+
+    for (std::size_t corner = 0; corner < 4; ++corner)
+        corners[corner] =
+            (Eigen::Vector2d(.45, -.1) + .45 * (turn * unit[corner]))
+                .transpose();
+
+    return corners;
 }
 
 } // namespace
@@ -277,7 +313,58 @@ TEST_CASE("Volume fractions of a polygon with sides on knot lines",
     }
 }
 
-TEST_CASE("Volume fractions need an affine patch", "[volume_fractions]")
+TEST_CASE("Volume fractions on the map of a disk hold the physical areas "
+          "of its elements", "[volume_fractions]")
+{
+    const iguana::Patch<Basis, 2> patch = disk();
+    const std::array<Eigen::RowVector2d, 4> corners = turned_corners();
+
+    // The square as an obstacle, its corners clockwise
+    const Boundary<double, 2> obstacle =
+        polygon({corners[3], corners[2], corners[1], corners[0]});
+    const Eigen::VectorXd fractions =
+        iguana::volume_fractions(patch, obstacle);
+
+    // The physical area of each element, from the measure of the map
+    const iguana::GaussLegendre<double, 2> rule(8);
+    double fluid = 0.;
+
+    for (int element = 0; element < 81; ++element) {
+        Eigen::MatrixXd points = rule.points();
+        Eigen::VectorXd weights = rule.weights();
+        iguana::BoxRule<double, 2>::map_to_parameter_space(
+            patch.basis().grid().element_start(element),
+            patch.basis().grid().element_end(element), points, weights);
+
+        std::array<PointMatrix<double, 2>, 2> tangents;
+        patch.disk()->tangents(points, tangents);
+        const Eigen::VectorXd measures =
+            tangents[0].col(0).cwiseProduct(tangents[1].col(1))
+            - tangents[0].col(1).cwiseProduct(tangents[1].col(0));
+
+        fluid += fractions(element) * weights.dot(measures);
+    }
+
+    // The fractions add up to the disk around the square
+    REQUIRE_THAT(fluid,
+                 WithinAbs(std::numbers::pi * 1.5 * 1.5 - .81, 1e-12));
+
+    // The cells the square crosses are the cut ones, and the others are
+    // exactly inside or outside
+    const iguana::EmbeddedBoundary<double, 2> embedded(patch, obstacle);
+
+    for (int element = 0; element < 81; ++element) {
+        INFO("element " << element);
+
+        const bool crossed = !embedded.pieces_on_element(element).empty();
+
+        REQUIRE(((fractions(element) == 0.) || (fractions(element) == 1.))
+                == !crossed);
+    }
+}
+
+TEST_CASE("Volume fractions need an affine patch or the map of a disk",
+          "[volume_fractions]")
 {
     iguana::Patch<Basis, 2> patch = rectangle();
     PointMatrix<double, 2> bent = patch.coefficients();

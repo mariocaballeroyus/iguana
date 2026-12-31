@@ -92,7 +92,8 @@ Boundary<typename Basis::Scalar, n> pull_back(
 
     if (!patch.is_affine())
         throw std::invalid_argument("EmbeddedBoundary: "
-                                    "the map of the patch must be affine");
+                                    "the map of the patch must be affine or "
+                                    "that of a disk");
 
     const T rounding = 4096 * std::numeric_limits<T>::epsilon();
     const int orientation =
@@ -140,8 +141,11 @@ template<typename Basis>
     requires (Basis::dimension == d)
 EmbeddedBoundary<T, d>::EmbeddedBoundary(const Patch<Basis, d>& patch,
                                          const Boundary<T, d>& boundary)
-    : boundary_(pull_back(boundary, patch,
-                          dividing_lines(patch.basis().grid())))
+    : boundary_(patch.has_control_points()
+                    ? pull_back(boundary, patch,
+                                dividing_lines(patch.basis().grid()))
+                    : boundary),
+      disk_(patch.disk())
 {
     const auto& grid = patch.basis().grid();
     const std::array<std::vector<T>, d> lines = dividing_lines(grid);
@@ -161,9 +165,13 @@ EmbeddedBoundary<T, d>::EmbeddedBoundary(const Patch<Basis, d>& patch,
 
         for (int face_element = 0; face_element < knots.num_elements();
              ++face_element) {
-            const std::vector<CurvePiece<T>> divided = divide_curve(
-                curve, face_element, operators[face_element], lines,
-                boundary_.sign(face), tolerance);
+            // On the map of a disk, the faces are divided in physical space
+            const Eigen::MatrixX<T>& extraction = operators[face_element];
+            const std::vector<CurvePiece<T>> divided =
+                disk_ ? divide_curve(curve, face_element, extraction, *disk_,
+                                     lines, tolerance)
+                      : divide_curve(curve, face_element, extraction, lines,
+                                     boundary_.sign(face), tolerance);
 
             for (const CurvePiece<T>& piece : divided) {
                 const T start =

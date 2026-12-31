@@ -1074,8 +1074,8 @@ class SkeletonMultiplierCondition:
         Args:
             trace: The velocity u of a `StokesElement`, Galerkin or
                 stabilized.
-            patch: The background patch, a planar patch with an affine map,
-                whose elements are the cells.
+            patch: The background patch, a planar patch with an affine map
+                or that of a disk, whose elements are the cells.
             cell_types: The type of each element of the patch, with the
                 first direction running fastest.
             boundary: The true boundary, made of curves in the plane of the
@@ -1110,14 +1110,15 @@ class SkeletonMultiplierCondition:
                 patch is not a planar patch, or if the boundary is not a
                 boundary.
             ValueError: If there is not one cell type per element, if the
-                map of the patch is not affine, if the number of points is
-                not positive, if the values are not the velocity at each
-                point, if the penalty is negative, or zero for the symmetric
-                method, if the order or the degree is negative, if the
-                elements are not positive or not one per face, if a closed
-                face has no more elements than the degree, if a multiplier
-                is read at no closest point, if, pinned, a face does not lie
-                on a loop, or if the stabilization is negative.
+                map of the patch is neither affine nor that of a disk, if the
+                number of points is not positive, if the values are not the
+                velocity at each point, if the penalty is negative, or zero
+                for the symmetric method, if the order or the degree is
+                negative, if the elements are not positive or not one per
+                face, if a closed face has no more elements than the degree,
+                if a multiplier is read at no closest point, if, pinned, a
+                face does not lie on a loop, or if the stabilization is
+                negative.
         """
         if not isinstance(trace, StokesElement.U):
             raise TypeError('the trace must be the velocity of a fluid')

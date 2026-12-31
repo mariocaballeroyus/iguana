@@ -6,14 +6,51 @@
 #include "quadrature_boundary.hpp"
 
 #include <array>
+#include <optional>
 #include <vector>
 
+#include <Eigen/LU>
+
 #include "iguana/geometry/boundary.hpp"
+#include "iguana/geometry/mapping_disk.hpp"
 #include "iguana/geometry/patch.hpp"
 #include "iguana/quadrature/box_rule.hpp"
 
 namespace iguana
 {
+
+namespace
+{
+
+/**
+ * @brief Points of a curve in the plane of the map of a disk and their
+ *        tangents, pulled back into its parameter square point by point
+ *
+ *     ξ = F⁻¹(x),   τ̂ = J(ξ)⁻¹ x'
+ */
+template<std::floating_point T>
+void pull_back(const MappingDisk<T>& disk, PointMatrix<T, 2>& positions,
+               PointMatrix<T, 2>& tangents)
+{
+    PointMatrix<T, 2> parameters;
+    disk.invert(positions, parameters);
+
+    std::array<PointMatrix<T, 2>, 2> columns;
+    disk.tangents(parameters, columns);
+
+    for (Eigen::Index point = 0; point < positions.rows(); ++point) {
+        Eigen::Matrix2<T> jacobian;
+        jacobian << columns[0].row(point).transpose(),
+            columns[1].row(point).transpose();
+
+        tangents.row(point) =
+            jacobian.inverse() * tangents.row(point).transpose();
+    }
+
+    positions = parameters;
+}
+
+} // namespace
 
 template<std::floating_point T, std::size_t d>
 QuadratureBoundary<T, d>::QuadratureBoundary(
@@ -22,8 +59,11 @@ QuadratureBoundary<T, d>::QuadratureBoundary(
     using Face = typename Boundary<T, d>::Face;
     using Piece = typename EmbeddedBoundary<T, d>::Piece;
 
-    // Faces in the parameter space of the grid, which the pieces refer to
-    const Boundary<T, d>& pulled_back = boundary.boundary();
+    // Faces in the parameter space of the grid, which the pieces refer to,
+    // or in physical space on the map of a disk, whose inverse pulls the
+    // points back
+    const Boundary<T, d>& faces = boundary.boundary();
+    const std::optional<MappingDisk<T>>& disk = boundary.disk();
 
     // Elements holding a piece, in increasing order
     std::vector<int> held;
@@ -63,7 +103,7 @@ QuadratureBoundary<T, d>::QuadratureBoundary(
     for (int position = 0; position < num_elements(); ++position) {
         for (const Piece& piece :
              boundary.pieces_on_element(elements_(position))) {
-            const Face& face = pulled_back.face(piece.face);
+            const Face& face = faces.face(piece.face);
             const std::array<int, 1> first_active{
                 face.basis().bspline().axis(0).first_active(
                     piece.face_element)};
@@ -82,9 +122,24 @@ QuadratureBoundary<T, d>::QuadratureBoundary(
             // grid, its length element |c'(s)| scaling their weights
             face.position_on_element(actives, values, positions);
             face.tangent_on_element(actives, gradients, tangents);
+
+            // On the map of a disk, the points are pulled back one by one,
+            // and the normals turn the tangents pulled back with them
+            if (disk) {
+                pull_back(*disk, positions, tangents[0]);
+
+                normals.resize(count, d);
+                normals.col(0) = tangents[0].col(1);
+                normals.col(1) = -tangents[0].col(0);
+                normals.rowwise().normalize();
+                normals *= static_cast<T>(faces.sign(piece.face));
+            }
+            else {
+                faces.normal_on_element(piece.face, actives, gradients,
+                                        normals);
+            }
+
             Face::measure_on_element(tangents, measures);
-            pulled_back.normal_on_element(piece.face, actives, gradients,
-                                          normals);
 
             points_.middleRows(first, count) = positions;
             weights_.segment(first, count) = weights.cwiseProduct(measures);

@@ -89,6 +89,11 @@ public:
     constexpr bool has_control_points() const noexcept
     { return !disk_; }
 
+    /// @brief Map of a disk in closed form, empty for a map given by control
+    ///        points
+    constexpr const std::optional<MappingDisk<Scalar>>& disk() const noexcept
+    { return disk_; }
+
     /**
      * @brief Control points, of size (num_functions,n)
      *

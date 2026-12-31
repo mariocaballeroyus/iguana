@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Geometry>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -110,6 +111,41 @@ Face upward(double coordinate)
               coordinate, .08;
 
     return curve({0., 0., 0., 1., 1., 1.}, points, Eigen::Vector3d::Ones());
+}
+
+/// @brief Map of the disk of radius 1.5 about (0.3, -0.2) on nine by nine
+///        quadratic elements of the unit square
+iguana::Patch<TensorBSpline<double, 2>, 2> disk()
+{
+    std::vector<double> knots{0., 0., 0.};
+
+    for (int element = 1; element < 9; ++element)
+        knots.push_back(element / 9.);
+
+    knots.insert(knots.end(), {1., 1., 1.});
+
+    const BSpline<double> along(2, knots);
+
+    return {TensorBSpline<double, 2>({along, along}),
+            iguana::MappingDisk<double>({.3, -.2}, 1.5)};
+}
+
+/// @brief Corners of the square of side 0.9 turned by 0.3 about
+///        (0.45, -0.1) inside the disk, counterclockwise from the lowest
+std::array<Eigen::RowVector2d, 4> turned_corners()
+{
+    const Eigen::Rotation2Dd turn(.3);
+    const std::array<Eigen::Vector2d, 4> unit{
+        Eigen::Vector2d(-1., -1.), Eigen::Vector2d(1., -1.),
+        Eigen::Vector2d(1., 1.), Eigen::Vector2d(-1., 1.)};
+    std::array<Eigen::RowVector2d, 4> corners;
+
+    for (std::size_t corner = 0; corner < 4; ++corner)
+        corners[corner] =
+            (Eigen::Vector2d(.45, -.1) + .45 * (turn * unit[corner]))
+                .transpose();
+
+    return corners;
 }
 
 } // namespace
@@ -353,8 +389,89 @@ TEST_CASE("A mirrored patch keeps the side of the normal",
     REQUIRE(embedded.pieces_on_element(0).empty());
 }
 
-TEST_CASE("An embedded boundary rejects a patch that is not affine",
-          "[embedded_boundary]")
+TEST_CASE("On the map of a disk, pieces end on the images of the knot "
+          "lines and lie in their elements", "[embedded_boundary]")
+{
+    const Region patch = disk();
+    const std::array<Eigen::RowVector2d, 4> corners = turned_corners();
+    std::vector<Face> faces;
+
+    for (std::size_t side = 0; side < 4; ++side) {
+        PointMatrix<double, 2> ends(2, 2);
+        ends << corners[side], corners[(side + 1) % 4];
+        faces.push_back({TensorNURBS<double, 1>(
+                             TensorBSpline<double, 1>(
+                                 {BSpline<double>(1, {0., 0., 1., 1.})}),
+                             Eigen::Vector2d::Ones()),
+                         ends});
+    }
+
+    const Embedded embedded(patch, Boundary<double, 2>(faces, {1, 1, 1, 1}));
+    const iguana::MappingDisk<double>& map = *patch.disk();
+
+    // The faces stay in the plane, each one tiled by its pieces
+    std::array<std::vector<Piece>, 4> by_face;
+
+    for (int element = 0; element < embedded.num_elements(); ++element) {
+        for (const Piece& piece : embedded.pieces_on_element(element)) {
+            INFO("element " << element);
+            const Face& face = embedded.boundary().face(piece.face);
+            by_face[static_cast<std::size_t>(piece.face)].push_back(piece);
+
+            // The middle of the piece pulled back lies in its element, and
+            // each end inside the face on a knot line
+            const auto pulled_back = [&](double parameter) {
+                PointMatrix<double, 2> position;
+                face.position_on_element(piece.face_element,
+                                         Eigen::MatrixXd::Constant(1, 1,
+                                                                   parameter),
+                                         position);
+                PointMatrix<double, 2> point;
+                map.invert(position, point);
+
+                return Eigen::RowVector2d(point.row(0));
+            };
+
+            const Eigen::RowVector2d middle =
+                pulled_back((piece.start + piece.end) / 2.);
+            const std::array<double, 2> start =
+                patch.basis().grid().element_start(element);
+            const std::array<double, 2> end =
+                patch.basis().grid().element_end(element);
+
+            for (Eigen::Index axis = 0; axis < 2; ++axis) {
+                const std::size_t k = static_cast<std::size_t>(axis);
+
+                REQUIRE(middle(axis) > start[k]);
+                REQUIRE(middle(axis) < end[k]);
+            }
+
+            for (const double parameter : {piece.start, piece.end}) {
+                if (parameter == 0. || parameter == 1.)
+                    continue;
+
+                const Eigen::RowVector2d at = 9. * pulled_back(parameter);
+
+                REQUIRE((at - at.array().round().matrix()).cwiseAbs()
+                            .minCoeff()
+                        < 1e-12);
+            }
+        }
+    }
+
+    for (std::vector<Piece>& pieces : by_face) {
+        std::ranges::sort(pieces, {}, &Piece::start);
+
+        REQUIRE(pieces.front().start == 0.);
+        REQUIRE(pieces.back().end == 1.);
+
+        for (std::size_t piece = 1; piece < pieces.size(); ++piece)
+            REQUIRE(pieces[piece].start == pieces[piece - 1].end);
+    }
+}
+
+TEST_CASE("An embedded boundary rejects a patch that is neither affine nor "
+          "a disk", "[embedded_boundary]")
 {
     PointMatrix<double, 2> bent = patch_of({0., .5, 1.}, {0., 1.})
                                       .coefficients();
