@@ -38,6 +38,7 @@ add_library(iguana
     element/navier_stokes/navier_stokes_stabilized_element.cpp
     element/poisson/poisson_element.cpp
     element/poisson/poisson_shift.cpp
+    element/stokes/grad_div_element.cpp
     element/stokes/stokes_element.cpp
     element/stokes/stokes_shift.cpp
     element/stokes/stokes_stabilized_element.cpp

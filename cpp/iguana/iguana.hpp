@@ -50,6 +50,7 @@
 #include "element/poisson/poisson_element.hpp"
 #include "element/poisson/poisson_shift.hpp"
 #include "element/poisson/poisson_traces.hpp"
+#include "element/stokes/grad_div_element.hpp"
 #include "element/stokes/stokes_element.hpp"
 #include "element/stokes/stokes_shift.hpp"
 #include "element/stokes/stokes_stabilized_element.hpp"
