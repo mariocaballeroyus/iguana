@@ -324,14 +324,16 @@ class LinearProblem(_Problem):
         nearest the reference is held at zero. Any point serves, the
         constant being the same everywhere.
 
-        Fixed walls may hold a fluid on a divergence-conforming space along
-        the whole boundary of the patch: every velocity function that does
-        not vanish there is held at zero. A velocity mapped by Piola on the
-        map of a disk needs them, as only so does its viscous energy stay
-        finite at the corners of the square. Every divergence then vanishes
-        at those corners, where the pressure functions of the corners alone
-        do not, so they are held at zero too, and a pressure reference
-        still fixes the constant.
+        Fixed walls may hold a fluid on a space of a field per component
+        along the whole boundary of the patch: every velocity function that
+        does not vanish there is held at zero. A velocity mapped by Piola on
+        the map of a disk needs them, as only so does its viscous energy
+        stay finite at the corners of the square. On a divergence-conforming
+        space, every divergence then vanishes at those corners, where the
+        pressure functions of the corners alone do not, so they are held at
+        zero too. On another space, such as a Taylor-Hood space, the
+        divergences do not vanish there and every pressure function stays
+        free. A pressure reference still fixes the constant.
 
         Args:
             element: The element stating the problem, a Poisson, a Stokes
@@ -376,8 +378,9 @@ class LinearProblem(_Problem):
                 of shape `(2,)`, for an element with a pressure. Without it,
                 nothing fixes the constant pressure.
             walls: Whether fixed walls hold the velocity of a fluid on a
-                divergence-conforming space along the whole boundary of the
-                patch, with the pressure at its corners.
+                space of a field per component along the whole boundary of
+                the patch, with the pressure at its corners on a
+                divergence-conforming space.
             fixed: The entries of the solution held at values, as a pair of
                 their indices and their values, each of shape
                 `(num_fixed,)`. An entry is a degree of freedom times the
@@ -414,7 +417,7 @@ class LinearProblem(_Problem):
                 given for an element without a pressure or is not a point of
                 the plane, if the fixed entries are not a pair of indices
                 inside the system and one value each, if walls are given
-                without a fluid on a divergence-conforming space, if an
+                without a fluid on a space of a field per component, if an
                 entry is held twice, or if a `GhostPenalty` is given on a
                 patch whose map is neither
                 affine nor that of a disk, or a `MixedGhostPenalty` on a
@@ -702,8 +705,8 @@ class NonlinearProblem(_Problem):
                 pressure reference is given for an element without a
                 pressure or is not a point of the plane, if the fixed
                 entries are not a pair of indices inside the system and one
-                value each, if walls are given without a fluid on a
-                divergence-conforming space, if an entry is held twice, or
+                value each, if walls are given without a fluid on a space
+                of a field per component, if an entry is held twice, or
                 if a `GhostPenalty` is given on a patch whose map is neither
                 affine nor that of a disk, or a
                 `MixedGhostPenalty` on a patch whose map is not affine with a
@@ -1004,11 +1007,11 @@ def _walls(
     element: PoissonElement | StokesElement | ElasticityElement,
     space: FunctionSpace | MixedFunctionSpace,
 ) -> npt.NDArray[np.integer]:
-    """Rows of the system that the walls of a fluid on a
-    divergence-conforming space hold at zero: those of every velocity
-    function that does not vanish on the boundary of the patch, and those
-    of the pressure functions at its corners, where every divergence of the
-    held velocity vanishes and they alone do not."""
+    """Rows of the system that the walls of a fluid on a space of a field
+    per component hold at zero: those of every velocity function that does
+    not vanish on the boundary of the patch, and on a divergence-conforming
+    space those of the pressure functions at its corners, where every
+    divergence of the held velocity vanishes and they alone do not."""
     pressure = element._pressure_component
 
     # A field of one component for each component of the velocity and for
@@ -1016,19 +1019,49 @@ def _walls(
     if (pressure is None or not isinstance(space, MixedFunctionSpace)
             or len(space.fields) != 3
             or any(field.block_size != 1 for field in space.fields)):
-        raise ValueError('walls need a fluid on a divergence-conforming '
-                         'space')
+        raise ValueError('walls need a fluid on a space of a field per '
+                         'component')
 
     entries = [space.offsets[component]
                + space.fields[component].boundary_dofs
                for component in range(3) if component != pressure]
 
     # The functions first or last along both directions
-    field = space.fields[pressure]
-    corners = np.intersect1d(field.side_dofs(0), field.side_dofs(1))
-    entries.append(space.offsets[pressure] + corners)
+    if _divergence_conforming(space, pressure):
+        field = space.fields[pressure]
+        corners = np.intersect1d(field.side_dofs(0), field.side_dofs(1))
+        entries.append(space.offsets[pressure] + corners)
 
     return np.concatenate(entries).astype(PETSc.IntType)
+
+
+def _divergence_conforming(
+    space: MixedFunctionSpace,
+    pressure: int,
+) -> bool:
+    """Whether the fields of a fluid make a divergence-conforming space,
+    whose derivative along each direction a maps the component a of the
+    velocity onto the pressure space: that component is one degree above
+    the pressure along a, on its knots with each end once more, and of its
+    degree and knots along the other direction."""
+    field = space.fields[pressure]
+    velocities = [space.fields[component] for component in range(3)
+                  if component != pressure]
+
+    for component, velocity in enumerate(velocities):
+        for direction in range(2):
+            raised = int(direction == component)
+            knots = velocity.knots[direction]
+
+            if raised:
+                knots = knots[1:-1]
+
+            if (velocity.degrees[direction]
+                    != field.degrees[direction] + raised
+                    or not np.array_equal(knots, field.knots[direction])):
+                return False
+
+    return True
 
 
 def _pinned(

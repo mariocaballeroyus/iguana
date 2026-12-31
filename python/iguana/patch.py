@@ -533,7 +533,10 @@ def create_disk(
     problem, which hold its velocity along every side of the square: only
     so does a velocity mapped by Piola keep a finite viscous energy at the
     corners. Its pressure is still unbounded near them, so the pressure and
-    the traction there are not meaningful.
+    the traction there are not meaningful. The walls hold the pressures at
+    the corners of a divergence-conforming space too, and leave every
+    pressure of another space free, such as a Taylor-Hood space, whose
+    velocity is mapped component by component.
 
     Args:
         radius: Radius R of the disk, positive.
