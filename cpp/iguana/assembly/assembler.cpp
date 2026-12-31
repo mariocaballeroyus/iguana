@@ -32,6 +32,7 @@
 #include "iguana/element/navier_stokes/navier_stokes_element.hpp"
 #include "iguana/element/navier_stokes/navier_stokes_stabilized_element.hpp"
 #include "iguana/element/poisson/poisson_element.hpp"
+#include "iguana/element/stokes/grad_div_element.hpp"
 #include "iguana/element/stokes/stokes_element.hpp"
 #include "iguana/element/stokes/stokes_stabilized_element.hpp"
 #include "iguana/grid/knot_vector.hpp"
@@ -2710,6 +2711,80 @@ template void Assembler<TensorNURBS<double, 3>, 3>::assemble_mass(
 template void Assembler<THBSpline<double, 2>, 2>::assemble_mass(
     const StokesElement<THBSpline<double, 2>, 2>&,
     const QuadratureDomain<double, 2>&, const Eigen::VectorX<double>&);
+
+template void Assembler<TensorBSpline<double, 2>, 2>::assemble_tangent(
+    const GradDivElement<TensorBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<TensorBSpline<double, 3>, 3>::assemble_tangent(
+    const GradDivElement<TensorBSpline<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 2>, 2>::assemble_tangent(
+    const GradDivElement<TensorNURBS<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 3>, 3>::assemble_tangent(
+    const GradDivElement<TensorNURBS<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<THBSpline<double, 2>, 2>::assemble_tangent(
+    const GradDivElement<THBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&, Vec);
+
+template void Assembler<TensorBSpline<double, 2>, 2>::assemble_tangent(
+    const GradDivElement<TensorBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<TensorBSpline<double, 3>, 3>::assemble_tangent(
+    const GradDivElement<TensorBSpline<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 2>, 2>::assemble_tangent(
+    const GradDivElement<TensorNURBS<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 3>, 3>::assemble_tangent(
+    const GradDivElement<TensorNURBS<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<THBSpline<double, 2>, 2>::assemble_tangent(
+    const GradDivElement<THBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+
+template void Assembler<TensorBSpline<double, 2>, 2>::assemble_residual(
+    const GradDivElement<TensorBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<TensorBSpline<double, 3>, 3>::assemble_residual(
+    const GradDivElement<TensorBSpline<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 2>, 2>::assemble_residual(
+    const GradDivElement<TensorNURBS<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 3>, 3>::assemble_residual(
+    const GradDivElement<TensorNURBS<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&, Vec);
+template void Assembler<THBSpline<double, 2>, 2>::assemble_residual(
+    const GradDivElement<THBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&, Vec);
+
+template void Assembler<TensorBSpline<double, 2>, 2>::assemble_residual(
+    const GradDivElement<TensorBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<TensorBSpline<double, 3>, 3>::assemble_residual(
+    const GradDivElement<TensorBSpline<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 2>, 2>::assemble_residual(
+    const GradDivElement<TensorNURBS<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<TensorNURBS<double, 3>, 3>::assemble_residual(
+    const GradDivElement<TensorNURBS<double, 3>, 3>&,
+    const QuadratureDomain<double, 3>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
+template void Assembler<THBSpline<double, 2>, 2>::assemble_residual(
+    const GradDivElement<THBSpline<double, 2>, 2>&,
+    const QuadratureDomain<double, 2>&, const Eigen::MatrixX<double>&,
+    const Eigen::VectorX<double>&, Vec);
 
 template void Assembler<TensorBSpline<double, 2>, 2>::assemble_tangent(
     const ElasticityElement<TensorBSpline<double, 2>, 2>&,

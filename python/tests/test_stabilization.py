@@ -11,17 +11,19 @@ import pytest
 
 import iguana
 from iguana import (Boundary, CellType, FunctionSpace, GhostPenalty,
-                    MixedFunctionSpace, MixedGhostPenalty, NitscheCondition,
-                    PoissonElement, QuadratureBoundary, QuadratureDomain,
+                    GradDivPenalty, MixedFunctionSpace, MixedGhostPenalty,
+                    NavierStokesElement, NitscheCondition, PoissonElement,
+                    QuadratureBoundary, QuadratureDomain,
                     SkeletonNitscheCondition, StokesElement,
                     SurrogateBoundary, VolumeGhostPenalty, classify_cells,
-                    cpp, flux_at_points, trace_at_points)
+                    cpp, divergence_at_points, flux_at_points,
+                    trace_at_points)
 
 try:
-    from iguana.petsc import LinearProblem
+    from iguana.petsc import LinearProblem, NonlinearProblem
 except ImportError:
     # A build without PETSc skips the tests that solve
-    LinearProblem = None
+    LinearProblem = NonlinearProblem = None
 
 # Centre and radius of a circle off the knot lines of the rectangle three by
 # two of fourteen elements along each direction
@@ -75,6 +77,15 @@ def truncated_power(knots, degree, power, start):
                 / math.comb(degree, power))
 
     return coefficients
+
+
+def taylor_hood(patch):
+    """The Taylor-Hood space of a linear patch, each component of the
+    velocity quadratic and continuous, the pressure the basis of the
+    patch."""
+    return MixedFunctionSpace(
+        [FunctionSpace(patch, degrees=(2, 2), continuity=(0, 0))
+         for _ in range(2)] + [FunctionSpace(patch)])
 
 
 def poisson_operator(element, space, stabilizations):
@@ -474,6 +485,136 @@ def test_mixed_ghost_penalty_keeps_the_velocity_divergence_free(piola):
 
 
 @pytest.mark.petsc
+@pytest.mark.parametrize('shape', ['rectangle', 'disk'])
+def test_grad_div_penalty_is_the_squared_divergence_over_every_cell(shape):
+    """The grad-div penalty adds β (div u, div v), so that its matrix K, the
+    difference of the tangents of two problems with and without it, gives
+    cᵀ K c = β Σ_q w_q (div u_h)² for any coefficients c, with the physical
+    divergence and weights at three Gauss points per direction on the
+    Taylor-Hood space of a linear patch, on an affine map and on that of a
+    disk. It acts on every cell alike, so that the volume fractions of a
+    circle in the patch leave it as it is."""
+    if shape == 'rectangle':
+        patch = iguana.create_rectangle(lengths=(3., 2.), elements=(6, 4),
+                                        degrees=(1, 1))
+        boundary = circle()
+    else:
+        patch = iguana.create_disk(1.5, (8, 8), degrees=(1, 1),
+                                   center=(.3, -.2))
+        boundary = circle(centre=np.array([.4, -.1]), radius=.6)
+
+    _, fractions = classify_cells(patch, boundary)
+    space = taylor_hood(patch)
+    element = StokesElement(1.)
+    penalty = 2.5
+    quadrature = QuadratureDomain(patch)
+    quadrature.fill_gauss_legendre(CellType.inside, 3)
+
+    def tangent(stabilizations, cell_weights=None):
+        problem = NonlinearProblem(element, space, quadrature,
+                                   np.zeros((quadrature.num_points, 2)),
+                                   cell_weights=cell_weights,
+                                   stabilizations=stabilizations,
+                                   petsc_options_prefix='grad_div_')
+        zero = problem.b.duplicate()
+        zero.zeroEntries()
+        problem.solver.computeJacobian(zero, problem.A)
+        size = problem.A.getSize()[0]
+
+        return problem.A.getValues(range(size), range(size))
+
+    grad_div = [GradDivPenalty(element.u, patch, penalty)]
+    matrix = tangent(grad_div) - tangent([])
+    weighted = tangent(grad_div, fractions) - tangent([], fractions)
+
+    coefficients = np.random.default_rng(0).standard_normal(len(matrix))
+    divergence = divergence_at_points(
+        element.u, space, np.split(coefficients, space.offsets[1:]),
+        quadrature.positions)
+    expected = penalty * quadrature.weights @ divergence ** 2
+
+    assert (abs(coefficients @ matrix @ coefficients - expected)
+            < 1e-12 * expected)
+    assert np.abs(weighted - matrix).max() < 1e-12 * np.abs(matrix).max()
+
+
+@pytest.mark.petsc
+def test_grad_div_penalty_shrinks_the_divergence_of_taylor_hood():
+    """On the Taylor-Hood space of the disk, its walls held, the body force
+    (y², 0) drives a flow that the continuity equation leaves divergent, as
+    the divergence of its velocity does not lie in the pressure space. The
+    L2 norm of the divergence shrinks as the grad-div penalty grows, by
+    almost an order of magnitude at 10⁴."""
+    patch = iguana.create_disk(1., (8, 8), degrees=(1, 1))
+    space = taylor_hood(patch)
+    element = StokesElement(1.)
+    quadrature = QuadratureDomain(patch)
+    quadrature.fill_gauss_legendre(CellType.inside, 3)
+
+    def body_force(points):
+        return np.column_stack([points[:, 1] ** 2, np.zeros(len(points))])
+
+    norms = []
+
+    for penalty in (0., 1., 100., 1e4):
+        stabilizations = ([GradDivPenalty(element.u, patch, penalty)]
+                          if penalty else [])
+        solution = LinearProblem(element, space, quadrature, body_force,
+                                 stabilizations=stabilizations, walls=True,
+                                 pressure_reference=(0., 0.),
+                                 petsc_options_prefix='grad_div_').solve()
+        divergence = divergence_at_points(element.u, space, solution,
+                                          quadrature.positions)
+        norms.append(np.sqrt(quadrature.weights @ divergence ** 2))
+
+    # About 7e-4 without the penalty and 9e-5 at 10⁴
+    assert all(later < earlier for earlier, later in zip(norms, norms[1:]))
+    assert norms[-1] < .2 * norms[0]
+
+
+@pytest.mark.petsc
+def test_navier_stokes_step_with_grad_div_takes_its_own_derivative():
+    """A time step of a Navier-Stokes flow on the Taylor-Hood space of the
+    disk, stabilized by grad-div, has as its tangent the derivative of its
+    residual, which central differences give to rounding, as the residual
+    is quadratic in the coefficients."""
+    patch = iguana.create_disk(1., (4, 4), degrees=(1, 1))
+    element = NavierStokesElement(.01, streamline_upwind=False)
+    quadrature = QuadratureDomain(patch)
+    quadrature.fill_gauss_legendre(CellType.inside, 3)
+    problem = NonlinearProblem(
+        element, taylor_hood(patch), quadrature,
+        np.zeros((quadrature.num_points, 2)),
+        stabilizations=[GradDivPenalty(element.u, patch, 1.)], step=.1,
+        petsc_options_prefix='grad_div_step_')
+
+    def residual(coefficients):
+        point = problem.b.duplicate()
+        point.setArray(coefficients)
+        value = problem.b.duplicate()
+        problem.solver.computeFunction(point, value)
+
+        return value.getArray().copy()
+
+    rng = np.random.default_rng(1)
+    coefficients = rng.standard_normal(problem.b.getSize())
+    direction = rng.standard_normal(problem.b.getSize())
+
+    point = problem.b.duplicate()
+    point.setArray(coefficients)
+    problem.solver.computeJacobian(point, problem.A)
+    size = problem.A.getSize()[0]
+    derivative = problem.A.getValues(range(size), range(size)) @ direction
+
+    step = 1e-6
+    difference = (residual(coefficients + step * direction)
+                  - residual(coefficients - step * direction)) / (2. * step)
+
+    assert (np.abs(difference - derivative).max()
+            < 1e-7 * np.abs(derivative).max())
+
+
+@pytest.mark.petsc
 def test_invalid_ghost_penalties():
     patch = rectangle()
     cell_types = classify_cells(patch, circle()).cell_types
@@ -510,6 +651,13 @@ def test_invalid_ghost_penalties():
     with pytest.raises(ValueError):
         MixedGhostPenalty(fluid, patch, cell_types, 0.)
 
+    # The grad-div penalty takes the velocity of a fluid
+    with pytest.raises(TypeError):
+        GradDivPenalty(fluid.p, patch, 1.)
+
+    with pytest.raises(ValueError):
+        GradDivPenalty(fluid.u, patch, 0.)
+
     quadrature = QuadratureDomain(patch)
     quadrature.fill_gauss_legendre(CellType.inside, 3)
     source = np.zeros(quadrature.num_points)
@@ -533,6 +681,14 @@ def test_invalid_ghost_penalties():
     with pytest.raises(ValueError):
         LinearProblem(element, FunctionSpace(patch), quadrature, source,
                       stabilizations=[mixed], petsc_options_prefix='invalid_')
+
+    # The grad-div penalty, foreign to the Poisson element
+    grad_div = GradDivPenalty(fluid.u, patch, 1.)
+
+    with pytest.raises(ValueError):
+        LinearProblem(element, FunctionSpace(patch), quadrature, source,
+                      stabilizations=[grad_div],
+                      petsc_options_prefix='invalid_')
 
     # The cells must lie on the patch of the space
     other = GhostPenalty(element.u, rectangle(), cell_types, 1.)

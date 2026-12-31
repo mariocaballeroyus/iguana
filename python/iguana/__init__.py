@@ -26,15 +26,16 @@ from iguana.patch import (CurvePatch, PlanarPatch, SurfacePatch, VolumePatch,
                           create_box, create_curve, create_disk,
                           create_rectangle, create_surface)
 from iguana.quadrature import QuadratureBoundary, QuadratureDomain
-from iguana.stabilization import (GhostPenalty, MixedGhostPenalty,
-                                  VolumeGhostPenalty)
+from iguana.stabilization import (GhostPenalty, GradDivPenalty,
+                                  MixedGhostPenalty, VolumeGhostPenalty)
 
 __version__ = cpp.__version__
 
 __all__ = ['Boundary', 'CellType', 'CurvePatch', 'Derivatives',
            'ElasticityElement', 'FunctionSpace', 'GhostPenalty',
-           'HierarchicalGrid', 'LagrangeMultiplierCondition',
-           'MixedFunctionSpace', 'MixedGhostPenalty', 'NavierStokesElement',
+           'GradDivPenalty', 'HierarchicalGrid',
+           'LagrangeMultiplierCondition', 'MixedFunctionSpace',
+           'MixedGhostPenalty', 'NavierStokesElement',
            'NeumannCondition', 'NitscheCondition', 'PenaltyCondition',
            'PlanarPatch', 'PoissonElement', 'QuadratureBoundary',
            'QuadratureDomain', 'SkeletonMultiplierCondition',

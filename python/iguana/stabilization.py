@@ -10,13 +10,18 @@ physical domain, so that a space keeping every function of the background
 patch stays determined, on the jumps of the derivatives across the faces or
 on the polynomials of their cells. The mixed ghost penalty extends the
 pressure of a fluid through the divergence of its velocity instead, which
-keeps a divergence-conforming velocity divergence-free. A problem assembles
-it with the element.
+keeps a divergence-conforming velocity divergence-free. The grad-div
+penalty controls the divergence of the velocity over every cell, which the
+continuity equation leaves loose on a velocity whose divergence the
+pressures do not hold, such as that of a Taylor-Hood space. A problem
+assembles each with the element.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+
+import numpy as np
 
 from iguana import cpp as _cpp
 from iguana.element import (NavierStokesElement, PoissonElement,
@@ -448,3 +453,96 @@ class MixedGhostPenalty:
         faces = '' if self._faces == 'all' else f', faces={self._faces!r}'
         return (f'MixedGhostPenalty({self._element!r}, '
                 f'penalty={self._penalty}{faces})')
+
+
+class GradDivPenalty:
+    """Penalty on the divergence of the velocity of a fluid over every cell
+    of its patch, the grad-div stabilization."""
+
+    def __init__(
+        self,
+        trace: StokesElement.U | NavierStokesElement.U,
+        patch: PlanarPatch,
+        penalty: float,
+    ) -> None:
+        """Initialize the grad-div penalty on the velocity of a fluid.
+
+        The penalty adds β (div u, div v) to the momentum equations, with
+        the penalty β as given, unscaled by the viscosity or by the size of
+        the cells, such as β = 100 μ. It vanishes on a divergence-free
+        velocity and controls the divergence that the continuity equation
+        leaves to a velocity whose divergence does not lie in the pressure
+        space, as that of a Taylor-Hood space. On a space whose solution is
+        divergence-free at every point, such as the divergence-conforming
+        space with its velocity mapped by Piola, it leaves the solution as
+        it is.
+
+        It acts on every cell of the patch with weight one, those beyond
+        the physical domain included, whatever the cell weights of the
+        problem, and couples no faces. The divergence is that in physical
+        space, which couples the components of the velocity through the
+        gradients of the map. Its quadrature has one Gauss point more per
+        direction than the degree of a velocity one degree above the patch,
+        which integrates the penalty exactly on an affine map.
+
+        Args:
+            trace: The velocity u of the Stokes or Navier-Stokes element of
+                the fluid, such as `fluid.u`.
+            patch: The background patch, a planar patch, whose elements are
+                the cells.
+            penalty: The penalty β, positive.
+
+        Raises:
+            TypeError: If the trace is not the velocity of a Stokes or a
+                Navier-Stokes element, or if the patch is not a planar
+                patch.
+            ValueError: If the penalty is not positive.
+        """
+        if not isinstance(trace, StokesElement.U):
+            raise TypeError('the trace must be the velocity of a Stokes or a '
+                            'Navier-Stokes element')
+
+        if not isinstance(patch, PlanarPatch):
+            raise TypeError('the patch must be a planar patch')
+
+        if not penalty > 0.:
+            raise ValueError('the penalty must be positive')
+
+        self._trace = trace
+        self._patch = patch
+        self._penalty = float(penalty)
+
+        # The squared divergence of a velocity one degree above the patch,
+        # of degree at most 2p + 2 along each direction on an affine map,
+        # which p + 2 points integrate exactly
+        self._quadrature = QuadratureDomain(patch)
+        self._quadrature.fill_gauss_legendre(CellType.inside,
+                                             max(patch.degrees) + 2)
+
+    @property
+    def trace(self) -> StokesElement.U | NavierStokesElement.U:
+        """The velocity whose divergence is penalized."""
+        return self._trace
+
+    @property
+    def patch(self) -> PlanarPatch:
+        """The background patch, whose cells the penalty acts on."""
+        return self._patch
+
+    @property
+    def penalty(self) -> float:
+        """The penalty."""
+        return self._penalty
+
+    def _add_to(self, form: _cpp.Form2d | _cpp.THBForm2d) -> None:
+        """Add the integral of the penalty to the compiled form of a planar
+        problem, on every cell with weight one and without a source, which
+        the form keeps alive with it."""
+        element = self._patch._cpp_class('GradDivElement2d')(self._penalty)
+        source = np.empty((self._quadrature.num_points, 0), order='F')
+        cell_weights = np.ones(self._patch.grid.num_elements)
+        form.add_domain_integral(element, self._quadrature._cpp_object,
+                                 source, cell_weights)
+
+    def __repr__(self) -> str:
+        return f'GradDivPenalty({self._trace!r}, penalty={self._penalty})'

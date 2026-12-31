@@ -14,14 +14,15 @@ import pytest
 
 import iguana
 from iguana import (Boundary, CellType, Derivatives, ElasticityElement,
-                    FunctionSpace, GhostPenalty, HierarchicalGrid,
-                    LagrangeMultiplierCondition, MixedFunctionSpace,
-                    MixedGhostPenalty, NavierStokesElement,
-                    NeumannCondition, NitscheCondition, PenaltyCondition,
-                    PoissonElement, QuadratureBoundary, QuadratureDomain,
-                    SkeletonMultiplierCondition, SkeletonNitscheCondition,
-                    StokesElement, SurrogateBoundary, classify_cells,
-                    divergence_at_points, flux_at_points, trace_at_points)
+                    FunctionSpace, GhostPenalty, GradDivPenalty,
+                    HierarchicalGrid, LagrangeMultiplierCondition,
+                    MixedFunctionSpace, MixedGhostPenalty,
+                    NavierStokesElement, NeumannCondition, NitscheCondition,
+                    PenaltyCondition, PoissonElement, QuadratureBoundary,
+                    QuadratureDomain, SkeletonMultiplierCondition,
+                    SkeletonNitscheCondition, StokesElement,
+                    SurrogateBoundary, classify_cells, divergence_at_points,
+                    flux_at_points, trace_at_points)
 
 try:
     from petsc4py import PETSc
@@ -1001,15 +1002,53 @@ def test_stokes_flow_inside_the_walls_of_a_disk():
     assert np.abs((p - p.mean()) - (exact - exact.mean())).max() < 2e-2
 
 
-def test_couette_flow_around_a_cylinder_inside_a_disk():
+def test_walls_hold_the_velocity_alone_of_a_taylor_hood_space():
+    """On the Taylor-Hood space of the disk, whose divergences do not all
+    vanish at the corners of the square, the walls hold the velocity alone
+    and leave every pressure free, as holding the velocity functions on
+    the boundary entry by entry does. The body force (1, 0) of the flow
+    u = 0 with p = x takes the same solution either way."""
+    patch = iguana.create_disk(1., (8, 8), degrees=(1, 1))
+    space = MixedFunctionSpace(
+        [FunctionSpace(patch, degrees=(2, 2), continuity=(0, 0))
+         for _ in range(2)] + [FunctionSpace(patch)])
+    element = StokesElement(1.)
+    quadrature = QuadratureDomain(patch)
+    quadrature.fill_gauss_legendre(CellType.inside, 3)
+
+    def solve(**holding):
+        return LinearProblem(element, space, quadrature,
+                             np.tile([1., 0.], (quadrature.num_points, 1)),
+                             pressure_reference=(0., 0.),
+                             petsc_options_prefix='taylor_hood_walls_',
+                             **holding).solve()
+
+    held = np.concatenate([space.offsets[component]
+                           + space.fields[component].boundary_dofs
+                           for component in (0, 1)])
+    by_walls = solve(walls=True)
+    by_entries = solve(fixed=(held, np.zeros(len(held))))
+
+    assert all(np.abs(walls - entries).max() < 1e-12
+               for walls, entries in zip(by_walls, by_entries))
+
+
+@pytest.mark.parametrize('taylor_hood', [False, True],
+                         ids=['divergence_conforming', 'taylor_hood'])
+def test_couette_flow_around_a_cylinder_inside_a_disk(taylor_hood):
     """A cylinder of radius 0.4 turning at unit speed inside the walls of
     the unit disk drives Couette's flow u_θ = A r + B / r between them, by
-    the generalized shifted boundary method with the velocity mapped by
-    Piola: multipliers across the faces where the volume fractions jump,
-    and ghost penalties extending the velocity and the pressure into the
-    cylinder, where the flow does not continue smoothly. The velocity stays
-    divergence-free and follows the flow to the accuracy of the cells."""
-    patch = iguana.create_disk(1., (16, 16))
+    the generalized shifted boundary method, with ghost penalties extending
+    the velocity and the pressure into the cylinder, where the flow does
+    not continue smoothly. With the velocity mapped by Piola, multipliers
+    across the faces where the volume fractions jump impose it, the mixed
+    ghost penalty extends the pressure, and the velocity stays
+    divergence-free. On the Taylor-Hood space, the skew-symmetric Nitsche
+    condition imposes it across those faces and a grad-div penalty
+    controls the divergence. Both follow the flow to the accuracy of the
+    cells."""
+    patch = iguana.create_disk(1., (16, 16),
+                               degrees=(1, 1) if taylor_hood else (2, 2))
     radius = .4
     corner = np.sqrt(.5)
     points = np.array([[1., 0.], [1., 1.], [0., 1.], [-1., 1.], [-1., 0.],
@@ -1021,7 +1060,6 @@ def test_couette_flow_around_a_cylinder_inside_a_disk():
         control_points=radius * points[::-1],
         weights=[1., corner, 1., corner, 1., corner, 1., corner, 1.])])
     cell_types, fractions = classify_cells(patch, cylinder)
-    space = MixedFunctionSpace.divergence_conforming(patch, piola=True)
     element = StokesElement(1.)
 
     quadrature = QuadratureDomain(patch, cell_types)
@@ -1032,16 +1070,30 @@ def test_couette_flow_around_a_cylinder_inside_a_disk():
     def turning(points):
         return np.column_stack([-points[:, 1], points[:, 0]])
 
-    condition = SkeletonMultiplierCondition(element.u, patch, cell_types,
-                                            cylinder, turning, 40.)
-    ghosts = [GhostPenalty(element.u, patch, cell_types, .1,
-                           normalized=True),
-              MixedGhostPenalty(element, patch, cell_types, .1)]
+    if taylor_hood:
+        space = MixedFunctionSpace(
+            [FunctionSpace(patch, degrees=(2, 2), continuity=(0, 0))
+             for _ in range(2)] + [FunctionSpace(patch)])
+        condition = SkeletonNitscheCondition(element.u, patch, cell_types,
+                                             cylinder, turning, 0., order=2,
+                                             symmetric=False)
+        stabilizations = [
+            GhostPenalty(element.u, patch, cell_types, 1., normalized=True),
+            GhostPenalty(element.p, patch, cell_types, .3, normalized=True),
+            GradDivPenalty(element.u, patch, 100. * element.viscosity)]
+    else:
+        space = MixedFunctionSpace.divergence_conforming(patch, piola=True)
+        condition = SkeletonMultiplierCondition(element.u, patch, cell_types,
+                                                cylinder, turning, 40.)
+        stabilizations = [GhostPenalty(element.u, patch, cell_types, .1,
+                                       normalized=True),
+                          MixedGhostPenalty(element, patch, cell_types, .1)]
+
     solution = LinearProblem(
         element, space, quadrature, np.zeros((quadrature.num_points, 2)),
         cell_weights=fractions, conditions=[condition],
-        stabilizations=ghosts, walls=True, pressure_reference=(.7, 0.),
-        petsc_options_prefix='couette_').solve()
+        stabilizations=stabilizations, walls=True,
+        pressure_reference=(.7, 0.), petsc_options_prefix='couette_').solve()
 
     # Points on circles between the cylinder and the wall
     angles = np.linspace(0., 2. * np.pi, 48, endpoint=False)
@@ -1052,10 +1104,16 @@ def test_couette_flow_around_a_cylinder_inside_a_disk():
     a = -radius ** 2 / (1. - radius ** 2)
     b = radius ** 2 / (1. - radius ** 2)
 
-    assert np.abs(trace_at_points(element.u, space, solution, points)
-                  - (a + b / r ** 2) * turning(points)).max() < 2e-2
-    assert np.abs(divergence_at_points(element.u, space, solution,
-                                       points)).max() < 1e-10
+    error = np.abs(trace_at_points(element.u, space, solution, points)
+                   - (a + b / r ** 2) * turning(points)).max()
+
+    # About 1e-2 by Piola and 3e-2 on Taylor-Hood
+    if taylor_hood:
+        assert error < 3.5e-2
+    else:
+        assert error < 2e-2
+        assert np.abs(divergence_at_points(element.u, space, solution,
+                                           points)).max() < 1e-10
 
 
 def test_piola_spaces_take_the_galerkin_fluid_alone():
