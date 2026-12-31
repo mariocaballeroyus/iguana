@@ -33,6 +33,7 @@ using NavierStokesElement2d =
     NavierStokesElement<TensorBSpline<double, 2>, 2>;
 using NavierStokesStabilizedElement2d =
     NavierStokesStabilizedElement<TensorBSpline<double, 2>, 2>;
+using GradDivElement2d = GradDivElement<TensorBSpline<double, 2>, 2>;
 using ElasticityElement2d = ElasticityElement<TensorBSpline<double, 2>, 2>;
 using PenaltyCondition2d = PenaltyCondition<TensorBSpline<double, 2>, 2>;
 using NeumannCondition2d = NeumannCondition<TensorBSpline<double, 2>, 2>;
@@ -68,6 +69,7 @@ using THBStokesStabilizedElement2d = StokesStabilizedElement<THBBasis2d, 2>;
 using THBNavierStokesElement2d = NavierStokesElement<THBBasis2d, 2>;
 using THBNavierStokesStabilizedElement2d =
     NavierStokesStabilizedElement<THBBasis2d, 2>;
+using THBGradDivElement2d = GradDivElement<THBBasis2d, 2>;
 using THBElasticityElement2d = ElasticityElement<THBBasis2d, 2>;
 using THBAssembler2d = Assembler<THBBasis2d, 2>;
 using THBForm2d = Form<THBBasis2d, 2>;
@@ -168,6 +170,9 @@ void assembly(py::module_& module)
     py::class_<StokesElement2d::Divergence, Trace2d>(stokes_element_2d,
                                                      "Divergence")
         .def(py::init<>());
+
+    py::class_<GradDivElement2d>(module, "GradDivElement2d")
+        .def(py::init<double>(), py::arg("penalty"));
 
     py::class_<ElasticityElement2d> elasticity_element_2d(
         module, "ElasticityElement2d");
@@ -354,6 +359,13 @@ void assembly(py::module_& module)
              py::keep_alive<1, 3>(), py::keep_alive<1, 4>(),
              py::keep_alive<1, 5>())
         .def("add_domain_integral",
+             &Form2d::add_domain_integral<GradDivElement2d>,
+             py::arg("element"), py::arg("quadrature"),
+             py::arg("source").noconvert(),
+             py::arg("cell_weights").noconvert(), py::keep_alive<1, 2>(),
+             py::keep_alive<1, 3>(), py::keep_alive<1, 4>(),
+             py::keep_alive<1, 5>())
+        .def("add_domain_integral",
              &Form2d::add_domain_integral<ElasticityElement2d>,
              py::arg("element"), py::arg("quadrature"),
              py::arg("source").noconvert(),
@@ -519,6 +531,9 @@ void assembly(py::module_& module)
     py::class_<THBStokesElement2d::Divergence, THBTrace2d>(
         thb_stokes_element_2d, "Divergence")
         .def(py::init<>());
+
+    py::class_<THBGradDivElement2d>(module, "THBGradDivElement2d")
+        .def(py::init<double>(), py::arg("penalty"));
 
     py::class_<THBElasticityElement2d> thb_elasticity_element_2d(
         module, "THBElasticityElement2d");
@@ -694,6 +709,13 @@ void assembly(py::module_& module)
              py::keep_alive<1, 5>())
         .def("add_domain_integral",
              &THBForm2d::add_domain_integral<THBStokesElement2d>,
+             py::arg("element"), py::arg("quadrature"),
+             py::arg("source").noconvert(),
+             py::arg("cell_weights").noconvert(), py::keep_alive<1, 2>(),
+             py::keep_alive<1, 3>(), py::keep_alive<1, 4>(),
+             py::keep_alive<1, 5>())
+        .def("add_domain_integral",
+             &THBForm2d::add_domain_integral<THBGradDivElement2d>,
              py::arg("element"), py::arg("quadrature"),
              py::arg("source").noconvert(),
              py::arg("cell_weights").noconvert(), py::keep_alive<1, 2>(),
