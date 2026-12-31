@@ -37,12 +37,16 @@ from iguana.evaluation import trace_at_points
 from iguana.fspace import FunctionSpace, MixedFunctionSpace
 from iguana.patch import PlanarPatch
 from iguana.quadrature import QuadratureDomain
-from iguana.stabilization import (GhostPenalty, MixedGhostPenalty,
-                                  VolumeGhostPenalty)
+from iguana.stabilization import (GhostPenalty, GradDivPenalty,
+                                  MixedGhostPenalty, VolumeGhostPenalty)
 
 # The conditions across the faces where the cell weights jump, which take
 # the weights and couple the cells on either side
 _ACROSS_FACES = (SkeletonNitscheCondition, SkeletonMultiplierCondition)
+
+# The stabilizations across faces, which couple the cells on either side,
+# where a grad-div penalty acts on each cell alone
+_GHOST_PENALTIES = (GhostPenalty, VolumeGhostPenalty, MixedGhostPenalty)
 
 
 class _Problem:
@@ -63,7 +67,7 @@ class _Problem:
                              | NeumannCondition | SkeletonNitscheCondition
                              | SkeletonMultiplierCondition],
         stabilizations: Sequence[GhostPenalty | VolumeGhostPenalty
-                                 | MixedGhostPenalty],
+                                 | MixedGhostPenalty | GradDivPenalty],
         pressure_reference: npt.ArrayLike | None,
         walls: bool,
         fixed: tuple[npt.ArrayLike, npt.ArrayLike] | None,
@@ -159,7 +163,9 @@ class _Problem:
         # multipliers follow the degrees of freedom of the space, condition
         # after condition, each compiled one in turn, those across faces
         # last
-        couple_faces = on_faces or bool(stabilizations)
+        couple_faces = on_faces or any(
+            isinstance(stabilization, _GHOST_PENALTIES)
+            for stabilization in stabilizations)
         boundary = [condition for condition in conditions
                     if isinstance(condition, LagrangeMultiplierCondition)]
         faces = [condition for condition in conditions
@@ -285,7 +291,8 @@ class LinearProblem(_Problem):
                              | SkeletonNitscheCondition
                              | SkeletonMultiplierCondition] = (),
         stabilizations: Sequence[GhostPenalty | VolumeGhostPenalty
-                                 | MixedGhostPenalty] = (),
+                                 | MixedGhostPenalty
+                                 | GradDivPenalty] = (),
         step: float | None = None,
         pressure_reference: npt.ArrayLike | None = None,
         walls: bool = False,
@@ -360,7 +367,9 @@ class LinearProblem(_Problem):
                 the physical domain, as a space keeping the functions of
                 every cell needs, the velocity and the pressure of a fluid
                 each by its own, or the pressure of a divergence-conforming
-                space by a mixed ghost penalty instead.
+                space by a mixed ghost penalty instead. Or a grad-div
+                penalty on the velocity of a fluid over every cell, such as
+                that of a Taylor-Hood space.
             step: The time step of backward Euler, positive. Without it, the
                 problem is steady.
             pressure_reference: The point near which the pressure is zero,
@@ -388,7 +397,8 @@ class LinearProblem(_Problem):
                 quadrature is not a domain quadrature, if a condition is
                 neither a penalty, a Nitsche, a Lagrange multiplier, a
                 Neumann, a skeleton Nitsche nor a skeleton multiplier
-                condition, or if a stabilization is not a ghost penalty.
+                condition, or if a stabilization is neither a ghost nor a
+                grad-div penalty.
             ValueError: If the space does not give each unknown of the
                 element a component of one field or a field of its own, or
                 is a mixed space for an elasticity element, if
@@ -591,7 +601,8 @@ class NonlinearProblem(_Problem):
                              | SkeletonNitscheCondition
                              | SkeletonMultiplierCondition] = (),
         stabilizations: Sequence[GhostPenalty | VolumeGhostPenalty
-                                 | MixedGhostPenalty] = (),
+                                 | MixedGhostPenalty
+                                 | GradDivPenalty] = (),
         step: float | None = None,
         pressure_reference: npt.ArrayLike | None = None,
         walls: bool = False,
@@ -648,8 +659,9 @@ class NonlinearProblem(_Problem):
                 boundaries in the patch of the space, or on the faces where
                 the cell weights jump, as for a linear problem.
             stabilizations: Ghost penalties on traces of the element across
-                the faces of the cells of the patch of the space, as for a
-                linear problem.
+                the faces of the cells of the patch of the space, or a
+                grad-div penalty on the velocity of a fluid over every cell,
+                as for a linear problem.
             step: The time step of backward Euler, positive, for a
                 Navier-Stokes element. Without it, the problem is steady.
             pressure_reference: The point near which the pressure is zero,
@@ -674,8 +686,8 @@ class NonlinearProblem(_Problem):
                 planar patch, if the quadrature is not a domain quadrature,
                 if a condition is neither a penalty, a Nitsche, a Lagrange
                 multiplier, a Neumann, a skeleton Nitsche nor a skeleton
-                multiplier condition, or if a stabilization is not a ghost
-                penalty.
+                multiplier condition, or if a stabilization is neither a
+                ghost nor a grad-div penalty.
             ValueError: If the space does not give each unknown of the
                 element a component of one field or a field of its own, or
                 is a mixed space for an elasticity element, if a
@@ -875,7 +887,7 @@ def _check_terms(
                      | SkeletonNitscheCondition
                      | SkeletonMultiplierCondition],
     stabilizations: list[GhostPenalty | VolumeGhostPenalty
-                         | MixedGhostPenalty],
+                         | MixedGhostPenalty | GradDivPenalty],
 ) -> None:
     """Check that the conditions and stabilizations of a problem are of the
     kinds it assembles, act on traces of its element and lie on the patch of
@@ -906,9 +918,10 @@ def _check_terms(
                              'patch of the space')
 
     for stabilization in stabilizations:
-        if not isinstance(stabilization, (GhostPenalty, VolumeGhostPenalty,
-                                          MixedGhostPenalty)):
-            raise TypeError('the stabilizations must be ghost penalties')
+        if not isinstance(stabilization, (*_GHOST_PENALTIES,
+                                          GradDivPenalty)):
+            raise TypeError('the stabilizations must be ghost or grad-div '
+                            'penalties')
 
         # A mixed ghost penalty acts on the velocity and the pressure at once
         if isinstance(stabilization, MixedGhostPenalty):
